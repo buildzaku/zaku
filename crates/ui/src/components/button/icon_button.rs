@@ -5,13 +5,11 @@ use gpui::{
 
 use ::svg::IconAsset;
 
-use super::{
-    ButtonCommon, ButtonLike, ButtonSize, ButtonVariant, SelectableButton, styled_icon::StyledIcon,
-};
+use super::{ButtonCommon, ButtonLike, ButtonSize, ButtonVariant, SelectableButton};
 
 use crate::{
-    Clickable, Color, Disableable, FixedWidth, IconSize, IconWithIndicator, Indicator, Toggleable,
-    VisibleOnHover,
+    Clickable, Color, Disableable, FixedWidth, Icon, IconSize, IconWithIndicator, Indicator,
+    Toggleable, VisibleOnHover,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -172,15 +170,25 @@ impl VisibleOnHover for IconButton {
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_disabled = self.base.disabled;
-        let is_selected = self.base.selected;
-        let icon_element = StyledIcon::new(self.icon)
+        let is_selected = self.base.selected && !is_disabled;
+
+        let icon = self
+            .selected_icon
+            .filter(|_| is_selected)
+            .unwrap_or(self.icon);
+
+        let icon_color = if is_selected {
+            self.selected_icon_color.unwrap_or(Color::Selected)
+        } else {
+            self.icon_color
+        };
+
+        let hover_icon_color = self.hover_icon_color.filter(|_| !is_disabled);
+
+        let icon_element = Icon::new(icon)
             .size(self.icon_size)
-            .color(self.icon_color)
-            .selected_icon(self.selected_icon)
-            .selected_icon_color(self.selected_icon_color)
-            .hover_icon_color(self.hover_icon_color)
-            .disabled(is_disabled)
-            .toggle_state(is_selected);
+            .color(icon_color)
+            .group_hover_color("button-like", hover_icon_color);
 
         self.base
             .map(|this| match self.shape {
