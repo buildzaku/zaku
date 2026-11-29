@@ -13,12 +13,11 @@ use gpui::{
     SharedString, Window, prelude::*,
 };
 
-use ::svg::IconAsset;
 use theme::ActiveTheme;
 
 use crate::{
-    Clickable, Color, Disableable, DynamicSpacing, FixedWidth, Icon, IconSize, KeyBinding,
-    StyledTypography, TextSize, Toggleable,
+    Clickable, Color, Disableable, DynamicSpacing, FixedWidth, Icon, KeyBinding, StyledTypography,
+    TextSize, Toggleable,
 };
 
 #[derive(Debug, Clone)]
@@ -277,10 +276,6 @@ pub struct Button {
     text: SharedString,
     text_color: Option<Color>,
     text_size: Option<TextSize>,
-    icon: Option<IconAsset>,
-    icon_position: Option<IconPosition>,
-    icon_size: Option<IconSize>,
-    icon_color: Option<Color>,
     start_icon: Option<Icon>,
     end_icon: Option<Icon>,
     key_binding: Option<KeyBinding>,
@@ -295,10 +290,6 @@ impl Button {
             text: text.into(),
             text_color: None,
             text_size: None,
-            icon: None,
-            icon_position: None,
-            icon_size: None,
-            icon_color: None,
             start_icon: None,
             end_icon: None,
             key_binding: None,
@@ -320,26 +311,6 @@ impl Button {
 
     pub fn height(mut self, height: impl Into<DefiniteLength>) -> Self {
         self.base = self.base.height(height);
-        self
-    }
-
-    pub fn icon(mut self, icon: impl Into<Option<IconAsset>>) -> Self {
-        self.icon = icon.into();
-        self
-    }
-
-    pub fn icon_position(mut self, icon_position: impl Into<Option<IconPosition>>) -> Self {
-        self.icon_position = icon_position.into();
-        self
-    }
-
-    pub fn icon_size(mut self, icon_size: IconSize) -> Self {
-        self.icon_size = Some(icon_size);
-        self
-    }
-
-    pub fn icon_color(mut self, icon_color: Color) -> Self {
-        self.icon_color = Some(icon_color);
         self
     }
 
@@ -441,12 +412,6 @@ impl RenderOnce for Button {
         let selected = self.base.selected && !self.base.disabled;
         let size = self.base.size;
         let text_accent = cx.theme().colors().text_accent;
-        let icon_size = self.icon_size.unwrap_or(match size {
-            ButtonSize::Large => IconSize::Medium,
-            ButtonSize::Medium | ButtonSize::Default => IconSize::Small,
-            ButtonSize::Compact | ButtonSize::None => IconSize::XSmall,
-        });
-        let icon_position = self.icon_position.unwrap_or(IconPosition::Start);
 
         let text_color = if selected {
             text_accent
@@ -454,30 +419,6 @@ impl RenderOnce for Button {
             self.text_color
                 .map_or(style.text_color, |color| color.color(cx))
         };
-
-        let icon_color = if selected {
-            text_color.into()
-        } else {
-            self.icon_color.unwrap_or_else(|| style.icon_color.into())
-        };
-
-        let mut start_icon = self.start_icon;
-        let mut end_icon = self.end_icon;
-        if let Some(icon) = self.icon {
-            let icon = Icon::new(icon).size(icon_size).color(icon_color);
-            match icon_position {
-                IconPosition::Start => {
-                    if start_icon.is_none() {
-                        start_icon = Some(icon);
-                    }
-                }
-                IconPosition::End => {
-                    if end_icon.is_none() {
-                        end_icon = Some(icon);
-                    }
-                }
-            }
-        }
 
         let text_size = self.text_size.unwrap_or_default();
 
@@ -499,7 +440,7 @@ impl RenderOnce for Button {
                 })
                 .text_color(text_color)
                 .when_some(self.font_weight, |this, weight| this.font_weight(weight))
-                .when_some(start_icon, |this, icon| this.child(icon))
+                .when_some(self.start_icon, |this, icon| this.child(icon))
                 .child(
                     gpui::div()
                         .flex()
@@ -509,7 +450,7 @@ impl RenderOnce for Button {
                         .child(self.text)
                         .children(self.key_binding),
                 )
-                .when_some(end_icon, |this, icon| this.child(icon)),
+                .when_some(self.end_icon, |this, icon| this.child(icon)),
         )
     }
 }

@@ -9,8 +9,8 @@ use super::{
 };
 
 use crate::{
-    Button, ButtonCommon, Color, ContextMenu, Disableable, FixedWidth, Icon, IconAsset,
-    IconPosition, IconSize, PopoverMenu, TextSize,
+    Button, ButtonCommon, Color, ContextMenu, Disableable, FixedWidth, Icon, IconAsset, IconSize,
+    PopoverMenu, TextSize,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -190,10 +190,11 @@ impl RenderOnce for DropdownMenu {
                         .variant(button_variant)
                         .text_size(self.trigger_text_size)
                         .when(self.caret, |this| {
-                            this.icon(self.trigger_icon)
-                                .icon_position(IconPosition::End)
-                                .icon_size(IconSize::XSmall)
-                                .icon_color(Color::Muted)
+                            this.when_some(self.trigger_icon, |this, icon| {
+                                this.end_icon(
+                                    Icon::new(icon).size(IconSize::XSmall).color(Color::Muted),
+                                )
+                            })
                         })
                         .when(full_width, |this| this.full_width())
                         .size(trigger_size)
