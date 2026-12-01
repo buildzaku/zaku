@@ -1,6 +1,4 @@
-use gpui::{
-    AnyElement, App, IntoElement, Pixels, Rems, SharedString, Transformation, Window, prelude::*,
-};
+use gpui::{App, IntoElement, Pixels, Rems, SharedString, Transformation, Window, prelude::*};
 
 use ::svg::IconAsset;
 
@@ -137,16 +135,13 @@ impl RenderOnce for Icon {
 
 #[derive(IntoElement)]
 pub struct IconWithIndicator {
-    icon: AnyElement,
+    icon: Icon,
     indicator: Option<Indicator>,
 }
 
 impl IconWithIndicator {
-    pub fn new(icon: impl IntoElement, indicator: Option<Indicator>) -> Self {
-        Self {
-            icon: icon.into_any_element(),
-            indicator,
-        }
+    pub fn new(icon: Icon, indicator: Option<Indicator>) -> Self {
+        Self { icon, indicator }
     }
 }
 

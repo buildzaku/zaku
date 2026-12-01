@@ -9,8 +9,8 @@ use super::{
 };
 
 use crate::{
-    Button, ButtonCommon, Color, ContextMenu, Disableable, FixedWidth, Icon, IconAsset,
-    IconPosition, IconSize, PopoverMenu, TextSize,
+    Button, ButtonCommon, Color, ContextMenu, Disableable, FixedWidth, Icon, IconAsset, IconSize,
+    PopoverMenu, TextSize,
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -45,7 +45,6 @@ pub struct DropdownMenu {
     attach: Option<Anchor>,
     offset: Option<Point<Pixels>>,
     tab_index: Option<isize>,
-    caret: bool,
 }
 
 impl DropdownMenu {
@@ -70,7 +69,6 @@ impl DropdownMenu {
             attach: None,
             offset: None,
             tab_index: None,
-            caret: true,
         }
     }
 
@@ -95,7 +93,6 @@ impl DropdownMenu {
             attach: None,
             offset: None,
             tab_index: None,
-            caret: true,
         }
     }
 
@@ -156,11 +153,6 @@ impl DropdownMenu {
         self.tab_index = Some(arg);
         self
     }
-
-    pub fn no_caret(mut self) -> Self {
-        self.caret = false;
-        self
-    }
 }
 
 impl Disableable for DropdownMenu {
@@ -189,11 +181,10 @@ impl RenderOnce for DropdownMenu {
                     Button::new(self.id.clone(), title)
                         .variant(button_variant)
                         .text_size(self.trigger_text_size)
-                        .when(self.caret, |this| {
-                            this.icon(self.trigger_icon)
-                                .icon_position(IconPosition::End)
-                                .icon_size(IconSize::XSmall)
-                                .icon_color(Color::Muted)
+                        .when_some(self.trigger_icon, |this, icon| {
+                            this.end_icon(
+                                Icon::new(icon).size(IconSize::XSmall).color(Color::Muted),
+                            )
                         })
                         .when(full_width, |this| this.full_width())
                         .size(trigger_size)
@@ -208,13 +199,11 @@ impl RenderOnce for DropdownMenu {
                     ButtonLike::new(self.id.clone())
                         .child(element)
                         .variant(button_variant)
-                        .when(self.caret, |this| {
-                            this.child(
-                                Icon::new(IconAsset::CaretUpDown)
-                                    .size(IconSize::XSmall)
-                                    .color(Color::Muted),
-                            )
-                        })
+                        .child(
+                            Icon::new(IconAsset::CaretUpDown)
+                                .size(IconSize::XSmall)
+                                .color(Color::Muted),
+                        )
                         .when(full_width, |this| this.full_width())
                         .size(trigger_size)
                         .disabled(self.disabled)

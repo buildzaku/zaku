@@ -17,7 +17,7 @@ use project::{
 use theme::GlobalTheme;
 use ui::{
     ActiveTheme, Button, ButtonCommon, ButtonSize, ButtonVariant, Checkbox, Clickable, Color,
-    FixedWidth, IconAsset, IconButton, IconSize, ScrollAxes, Scrollbars, Text, TextCommon,
+    FixedWidth, Icon, IconAsset, IconButton, IconSize, ScrollAxes, Scrollbars, Text, TextCommon,
     TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 
@@ -679,9 +679,11 @@ impl ProjectConfigEditor {
             })
             .collect::<Vec<_>>();
         let add_button = Button::new("variable-add", "Add Variable")
-            .icon(IconAsset::Plus)
-            .icon_size(IconSize::Small)
-            .icon_color(Color::Muted)
+            .start_icon(
+                Icon::new(IconAsset::Plus)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
             .variant(ButtonVariant::OutlinedGhost)
             .size(ButtonSize::Medium)
             .on_click(cx.listener(|project_config_editor, _, window, cx| {

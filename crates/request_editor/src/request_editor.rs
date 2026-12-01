@@ -35,9 +35,9 @@ use response_panel::{
 use theme::{ActiveTheme, GlobalTheme};
 use ui::{
     Button, ButtonCommon, ButtonSize, ButtonVariant, Clickable, Color, ContextMenu, DropdownMenu,
-    DropdownVariant, DynamicSpacing, FixedWidth, IconAsset, IconButton, IconPosition, IconSize,
-    Indicator, LineHeightStyle, ScrollAxes, Scrollbars, StyledTypography, Text, TextCommon,
-    TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconPosition,
+    IconSize, Indicator, LineHeightStyle, ScrollAxes, Scrollbars, StyledTypography, Text,
+    TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
 
@@ -2007,9 +2007,11 @@ impl RequestEditor {
             })
             .collect::<Vec<_>>();
         let add_button = Button::new(kind.add_id(), kind.add_label())
-            .icon(IconAsset::Plus)
-            .icon_size(IconSize::Small)
-            .icon_color(Color::Muted)
+            .start_icon(
+                Icon::new(IconAsset::Plus)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
             .variant(ButtonVariant::OutlinedGhost)
             .size(ButtonSize::Medium)
             .on_click(cx.listener(move |request_editor, _, window, cx| {
