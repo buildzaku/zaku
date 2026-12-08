@@ -521,6 +521,176 @@ mod tests {
         );
     }
 
+    #[gpui::test]
+    async fn test_request_auth_round_trip() {
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Basic {
+                    username: "{{username}}".to_string(),
+                    password: "{{password}}".to_string(),
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: None,
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "bearer", token = "{{token}}" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: Some("Bot".to_string()),
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "bearer", token = "{{token}}", prefix = "Bot" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: Some(String::new()),
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "bearer", token = "{{token}}", prefix = "" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::None),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "none" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+    }
+
     #[test]
     fn test_is_request_path() {
         assert!(is_request_path(rel_path("req1.toml")));

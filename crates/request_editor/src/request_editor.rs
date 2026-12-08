@@ -2902,6 +2902,280 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_send_request_with_auth(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            assert_eq!(request.headers().get_all("Authorization").iter().count(), 1);
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                tx.unbounded_send(headers).unwrap();
+
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .body(AsyncBody::empty())
+                    .unwrap())
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                ".zaku": {
+                    "project.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        variables = [
+                          { name = "username", value = "test-user" },
+                          { name = "password", value = "test-password" },
+                          { name = "token", value = "test-token" }
+                        ]
+                    "#},
+                },
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                        headers = [
+                          { name = "Content-Type", value = "application/json" },
+                          { name = "authorization", value = "Bearer {{token}}" }
+                        ]
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        auth = { type = "bearer", token = "{{token}} ", prefix = "Bot " }
+                    "#},
+                    "req3.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        auth = { type = "bearer", token = "{{token}}", prefix = "" }
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        cx.run_until_parked();
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Content-Type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ=")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bot test-token")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req3.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("test-token")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_inherited_auth(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                tx.unbounded_send(headers).unwrap();
+
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .body(AsyncBody::empty())
+                    .unwrap())
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                ".zaku": {
+                    "project.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        variables = [{ name = "token", value = "test-token" }]
+                    "#},
+                },
+                "foo": {
+                    ".zaku": {
+                        "folder.toml": indoc! {r#"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            auth = { type = "bearer", token = "{{token}}" }
+                        "#},
+                    },
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        cx.run_until_parked();
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer test-token")
+        );
+
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-auth-type").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-None").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(headers.get("Authorization"), None);
+    }
+
+    #[gpui::test]
     async fn test_send_request_form_url_encoded(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
 
@@ -3951,6 +4225,25 @@ mod tests {
             });
         });
 
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-auth-type").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-Bearer Token").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+        request_editor.update_in(cx, |editor, window, cx| {
+            let RequestEditorState::Ready(request) = &mut editor.request else {
+                panic!("expected request editor to be ready");
+            };
+            request.http.bearer_auth.token.update(cx, |editor, cx| {
+                editor.set_text("{{token}}", window, cx);
+            });
+        });
+
         workspace
             .update_in(cx, |workspace, window, cx| {
                 workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
@@ -3979,6 +4272,7 @@ mod tests {
               { name = "debug", value = "1", disabled = true },
               { name = "test", value = "1" }
             ]
+            auth = { type = "bearer", token = "{{token}}" }
             headers = [
               { name = "Content-Type", value = "application/x-www-form-urlencoded", disabled = true },
               { name = "X-Debug", value = "1", disabled = true }
@@ -4022,7 +4316,10 @@ mod tests {
                         disabled: false,
                     },
                 ],
-                auth: None,
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: None,
+                }),
                 headers: vec![
                     RequestFileHeader {
                         name: "Content-Type".to_string(),

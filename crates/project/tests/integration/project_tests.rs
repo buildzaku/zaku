@@ -9,13 +9,14 @@ use fs::{Fs, RemoveOptions, TempFs};
 use path::{PathStyle, RelPath, rel_path};
 use project::{
     Project, ProjectConfigBuffer, ProjectEvent, ProjectItem, ProjectPath, RequestBuffer,
-    RequestBufferEvent,
+    RequestBufferEvent, project_config_store::RequestAuthScope,
 };
 use util_macros::path;
 use worktree::{
     ConfigFile, ConfigFileMeta, ConfigFileState, EnvironmentColor, EnvironmentFile,
-    EnvironmentSection, FolderFile, ProjectFile, RequestFile, RequestFileHttp, RequestFileMeta,
-    RequestFileState, RequestSection, SCHEMA_VERSION, Variable, Worktree, WorktreeModelHandle,
+    EnvironmentSection, FolderFile, ProjectFile, RequestAuth, RequestFile, RequestFileHttp,
+    RequestFileMeta, RequestFileState, RequestSection, SCHEMA_VERSION, Variable, Worktree,
+    WorktreeModelHandle,
 };
 
 #[gpui::test]
@@ -676,6 +677,114 @@ async fn test_request_variables(cx: &mut TestAppContext) {
                 .map(|(name, value)| (name.as_str(), value.as_str()))
                 .collect::<BTreeMap<_, _>>(),
             BTreeMap::from_iter([("base_url", "https://api.zaku.dev"), ("user_id", "2")])
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_inherited_auth_for_request(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let temp_fs = TempFs::new(cx.executor());
+    temp_fs.insert_tree(
+        path!("project"),
+        json!({
+            ".zaku": {
+                "project.toml": indoc! {r#"
+                    [meta]
+                    version = 1
+
+                    [request]
+                    auth = { type = "bearer", token = "{{token}}" }
+                "#},
+            },
+            "foo": {
+                ".zaku": {
+                    "folder.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                    "#},
+                },
+                "bar": {
+                    ".zaku": {
+                        "folder.toml": indoc! {r#"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            auth = { type = "none" }
+                        "#},
+                    },
+                    "req3.toml": "",
+                },
+                "baz": {
+                    "req4.toml": "",
+                },
+                "req2.toml": "",
+            },
+            "req1.toml": "",
+        }),
+    );
+
+    let project_path = temp_fs.path().join(path!("project"));
+    let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+    let root_worktree = project.update(cx, |project, cx| project.root_worktree(cx).unwrap());
+    let worktree_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
+    cx.run_until_parked();
+
+    project.read_with(cx, |project, cx| {
+        let project_config_store = project.project_config_store().read(cx);
+        assert_eq!(
+            project_config_store.inherited_auth_for_request(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("req1.toml")),
+            }),
+            Some((
+                RequestAuthScope::Project,
+                &RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: None,
+                }
+            ))
+        );
+        assert_eq!(
+            project_config_store.inherited_auth_for_request(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/req2.toml")),
+            }),
+            Some((
+                RequestAuthScope::Folder(rel_path("foo").into()),
+                &RequestAuth::Basic {
+                    username: "{{username}}".to_string(),
+                    password: "{{password}}".to_string(),
+                }
+            ))
+        );
+        assert_eq!(
+            project_config_store.inherited_auth_for_request(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/bar/req3.toml")),
+            }),
+            Some((
+                RequestAuthScope::Folder(rel_path("foo/bar").into()),
+                &RequestAuth::None
+            ))
+        );
+        assert_eq!(
+            project_config_store.inherited_auth_for_request(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/baz/req4.toml")),
+            }),
+            Some((
+                RequestAuthScope::Folder(rel_path("foo").into()),
+                &RequestAuth::Basic {
+                    username: "{{username}}".to_string(),
+                    password: "{{password}}".to_string(),
+                }
+            ))
         );
     });
 }
