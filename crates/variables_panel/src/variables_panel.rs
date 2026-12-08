@@ -271,13 +271,13 @@ impl VariablesPanel {
         }
         environments.sort_by(|left, right| path::natural_sort(&left.name, &right.name));
 
-        iter::once(VariablesListEntry::ProjectVariables)
-            .chain(
-                environments
-                    .into_iter()
-                    .map(VariablesListEntry::Environment),
-            )
-            .collect()
+        iter::chain(
+            [VariablesListEntry::ProjectVariables],
+            environments
+                .into_iter()
+                .map(VariablesListEntry::Environment),
+        )
+        .collect()
     }
 
     fn load_entry_metadata_for_environments(&mut self, cx: &mut Context<Self>) {
@@ -858,7 +858,7 @@ impl VariablesPanel {
                         path: environment.path,
                     };
                     menu.submenu("Color", move |mut menu, _, _| {
-                        for color in iter::once(None).chain(EnvironmentColor::iter().map(Some)) {
+                        for color in iter::chain([None], EnvironmentColor::iter().map(Some)) {
                             let project = project.clone();
                             let project_path = project_path.clone();
                             let display_name = color.map_or("None", |color| color.display_name());

@@ -5,6 +5,7 @@ use std::{
     fmt::{Arguments, Display, Formatter, Write as FmtWrite},
     fs::{File, OpenOptions},
     io::{self, Write as IoWrite},
+    iter,
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
@@ -249,7 +250,7 @@ impl Display for SourceFmt<'_> {
         } else {
             formatter.write_str(first_scope)?;
 
-            for subscope in std::iter::once(second_scope).chain(remaining_scopes) {
+            for subscope in iter::chain([second_scope], remaining_scopes) {
                 if subscope.is_empty() {
                     break;
                 }

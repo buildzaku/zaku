@@ -148,7 +148,7 @@ fn release_file_handles(app_dir: &Path) -> anyhow::Result<()> {
         .map(|path| {
             path.as_os_str()
                 .encode_wide()
-                .chain(std::iter::once(0))
+                .chain([0])
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();

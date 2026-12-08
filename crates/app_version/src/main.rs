@@ -182,8 +182,10 @@ fn execute(arguments: Args) -> anyhow::Result<String> {
 mod tests {
     use super::*;
 
+    use std::iter;
+
     fn run_command(arguments: &[&str]) -> anyhow::Result<String> {
-        let arguments = std::iter::once("version").chain(arguments.iter().copied());
+        let arguments = iter::chain(["version"], arguments.iter().copied());
         let arguments = Args::try_parse_from(arguments)?;
         execute(arguments)
     }

@@ -7,7 +7,7 @@ use path::{PathStyle, RelPath};
 use util::ResultExt;
 use worktree::{
     ConfigFileKind, ConfigFileType, Entry, EnvironmentColor, EnvironmentFile, FolderFile,
-    PathChange, ProjectFile, UpdatedEntriesSet, Variable, Worktree, WorktreeId,
+    PathChange, ProjectFile, RequestAuth, UpdatedEntriesSet, Variable, Worktree, WorktreeId,
 };
 
 use crate::{
@@ -35,6 +35,12 @@ pub enum VariableScope {
         name: String,
         color: Option<EnvironmentColor>,
     },
+    Folder(Arc<RelPath>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestAuthScope {
+    Project,
     Folder(Arc<RelPath>),
 }
 
@@ -201,6 +207,29 @@ impl ProjectConfigStore {
             )
             .filter(|(_, variable)| !variable.disabled)
             .collect()
+    }
+
+    pub fn inherited_auth_for_request(
+        &self,
+        request_path: &ProjectPath,
+    ) -> Option<(RequestAuthScope, &RequestAuth)> {
+        if self.root_worktree_id != Some(request_path.worktree_id) {
+            return None;
+        }
+
+        request_path
+            .path
+            .ancestors()
+            .skip(1)
+            .find_map(|folder| {
+                let (folder, folder_file) = self.folder_files.get_key_value(folder)?;
+                let auth = folder_file.request.auth.as_ref()?;
+                Some((RequestAuthScope::Folder(folder.clone()), auth))
+            })
+            .or_else(|| {
+                let auth = self.project_file.as_ref()?.request.auth.as_ref()?;
+                Some((RequestAuthScope::Project, auth))
+            })
     }
 
     fn on_worktree_store_event(

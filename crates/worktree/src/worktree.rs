@@ -9,9 +9,9 @@ pub use project_config::{
     is_variable_name_char, parse_config_file, substitute_variables_in_str, variable_ranges_in_str,
 };
 pub use request::{
-    RequestFile, RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader,
-    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, is_request_path,
-    parse_request_file, request_method_short_name,
+    RequestAuth, RequestAuthType, RequestFile, RequestFileBody, RequestFileBodyType,
+    RequestFileFormField, RequestFileHeader, RequestFileHttp, RequestFileMeta, RequestFileParam,
+    RequestFileState, is_request_path, parse_request_file, request_method_short_name,
 };
 pub use settings::WorktreeId;
 
@@ -32,7 +32,7 @@ use smol::channel;
 use std::{
     cmp::Ordering,
     ffi::OsStr,
-    fmt, mem,
+    fmt, iter, mem,
     ops::{Deref, DerefMut, Range},
     path::{Path, PathBuf},
     pin::Pin,
@@ -477,7 +477,7 @@ impl Worktree {
             anyhow::Ok(entry.path)
         });
 
-        for entry_id in std::iter::once(entry_id).chain(self.descendant_entry_ids(path.as_ref())) {
+        for entry_id in iter::chain([entry_id], self.descendant_entry_ids(path.as_ref())) {
             cx.emit(WorktreeEvent::DeletedEntry(entry_id));
         }
 

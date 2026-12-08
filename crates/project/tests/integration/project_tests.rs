@@ -130,6 +130,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -182,6 +183,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "1".to_string(),
@@ -298,6 +300,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -390,6 +393,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -935,6 +939,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -985,6 +990,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "http://localhost:4321".to_string(),
@@ -1057,6 +1063,7 @@ async fn test_find_or_create_worktree_does_not_miss_initial_scan(cx: &mut TestAp
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -1256,6 +1263,7 @@ async fn test_edit_request_buffer_while_it_reloads(cx: &mut TestAppContext) {
             method: "GET".to_string(),
             url: "https://api.zaku.dev/users/2".to_string(),
             params: vec![],
+            auth: None,
             headers: vec![],
             body: None,
         },
@@ -1320,6 +1328,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     method: "GET".to_string(),
                     url: "https://api.zaku.dev/users/2".to_string(),
                     params: vec![],
+                    auth: None,
                     headers: vec![],
                     body: None,
                 },
@@ -1340,6 +1349,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     method: "GET".to_string(),
                     url: "https://api.zaku.dev/users/3".to_string(),
                     params: vec![],
+                    auth: None,
                     headers: vec![],
                     body: None,
                 },

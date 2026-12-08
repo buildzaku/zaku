@@ -1,6 +1,7 @@
 mod items;
 mod persistence;
 
+use base64::Engine as _;
 use futures::{FutureExt, io::AsyncReadExt};
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
@@ -13,8 +14,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use strum::IntoEnumIterator;
 
-use editor::{Editor, EditorEvent, VariableProvider, VariableProviderDelegate};
+use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
 use http_client::{
     AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, Url, http,
 };
@@ -23,10 +25,10 @@ use language::{Buffer, PLAIN_TEXT};
 use multi_buffer::MultiBuffer;
 use path::PathStyle;
 use project::{
-    Project, ProjectPath, RequestBuffer, RequestBufferEvent, RequestFile, RequestFileBody,
-    RequestFileBodyType, RequestFileFormField, RequestFileHeader, RequestFileHttp, RequestFileMeta,
-    RequestFileParam, RequestFileState, Variable,
-    project_config_store::{ProjectConfigStoreEvent, VariableScope},
+    Project, ProjectPath, RequestAuth, RequestAuthType, RequestBuffer, RequestBufferEvent,
+    RequestFile, RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader,
+    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, Variable,
+    project_config_store::{ProjectConfigStoreEvent, RequestAuthScope, VariableScope},
 };
 use response_panel::{
     Response, ResponseCookie, ResponseHeader, ResponsePanel, ResponsePanelTab, ResponseState,
@@ -268,6 +270,7 @@ enum RequestEditorState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestEditorTab {
     Parameters,
+    Authorization,
     Headers,
     Body,
 }
@@ -289,6 +292,9 @@ struct RequestHttp {
     method: Method,
     url: Entity<InputField>,
     params: Vec<KeyValueRow>,
+    auth_type: Option<RequestAuthType>,
+    basic_auth: BasicAuth,
+    bearer_auth: BearerAuth,
     headers: Vec<KeyValueRow>,
     body_type: Option<RequestBodyType>,
     body: Option<RequestBody>,
@@ -304,6 +310,32 @@ impl RequestHttp {
             .downcast_ref::<Entity<Editor>>()
             .expect("url input should be backed by an editor")
             .clone()
+    }
+
+    fn auth(&self, cx: &App) -> Option<RequestAuth> {
+        self.auth_type.map(|auth_type| match auth_type {
+            RequestAuthType::None => RequestAuth::None,
+            RequestAuthType::Basic => RequestAuth::Basic {
+                username: self.basic_auth.username.read(cx).text(cx),
+                password: self.basic_auth.password.read(cx).text(cx),
+            },
+            RequestAuthType::Bearer => {
+                let prefix = self.bearer_auth.prefix.read(cx).text(cx);
+                RequestAuth::Bearer {
+                    token: self.bearer_auth.token.read(cx).text(cx),
+                    prefix: (prefix != RequestAuth::DEFAULT_BEARER_PREFIX).then_some(prefix),
+                }
+            }
+        })
+    }
+
+    fn auth_editors(&self) -> [Entity<Editor>; 4] {
+        [
+            self.basic_auth.username.clone(),
+            self.basic_auth.password.clone(),
+            self.bearer_auth.token.clone(),
+            self.bearer_auth.prefix.clone(),
+        ]
     }
 }
 
@@ -342,6 +374,60 @@ impl Request {
             row.set_disabled(param.disabled, cx);
             params.push(row);
         }
+        let auth_type = request_file.http.auth.as_ref().map(RequestAuth::auth_type);
+        let (username, password) = match &request_file.http.auth {
+            Some(RequestAuth::Basic { username, password }) => {
+                (username.as_str(), password.as_str())
+            }
+            Some(RequestAuth::None | RequestAuth::Bearer { .. }) | None => ("", ""),
+        };
+        let (token, prefix) = match &request_file.http.auth {
+            Some(RequestAuth::Bearer { token, prefix }) => (
+                token.as_str(),
+                prefix
+                    .as_deref()
+                    .unwrap_or(RequestAuth::DEFAULT_BEARER_PREFIX),
+            ),
+            Some(RequestAuth::None | RequestAuth::Basic { .. }) | None => {
+                ("", RequestAuth::DEFAULT_BEARER_PREFIX)
+            }
+        };
+        let basic_auth = BasicAuth {
+            username: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(username),
+                variable_provider,
+                window,
+                cx,
+            ),
+            password: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(password),
+                variable_provider,
+                window,
+                cx,
+            ),
+        };
+        let bearer_auth = BearerAuth {
+            token: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(token),
+                variable_provider,
+                window,
+                cx,
+            ),
+            prefix: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(prefix),
+                variable_provider,
+                window,
+                cx,
+            ),
+        };
         let mut headers = Vec::new();
         for header in &request_file.http.headers {
             let mut row = self::new_kv_row(
@@ -397,6 +483,9 @@ impl Request {
             method,
             url,
             params,
+            auth_type,
+            basic_auth,
+            bearer_auth,
             headers,
             body_type,
             body,
@@ -423,6 +512,7 @@ impl Request {
                     .chain(&self.http.form_url_encoded)
                     .flat_map(|row| [row.key.clone(), row.value.clone()]),
             )
+            .chain(self.http.auth_editors())
             .chain(self.http.body.iter().map(RequestBody::editor))
             .collect()
     }
@@ -448,6 +538,7 @@ impl RequestSnapshot {
                         disabled: param.disabled,
                     })
                     .collect(),
+                auth: request.http.auth(cx),
                 headers: request
                     .http
                     .headers
@@ -610,6 +701,39 @@ impl RequestKvKind {
     }
 }
 
+struct BasicAuth {
+    username: Entity<Editor>,
+    password: Entity<Editor>,
+}
+
+struct BearerAuth {
+    token: Entity<Editor>,
+    prefix: Entity<Editor>,
+}
+
+fn new_input(
+    mode: EditorMode,
+    placeholder: Option<&str>,
+    text: Option<&str>,
+    variable_provider: &Rc<VariableProvider<RequestEditorVariableDelegate>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Editor> {
+    cx.new(|cx| {
+        let buffer = Editor::empty_buffer(cx);
+        let mut editor = Editor::new(mode, buffer, window, cx);
+        if let Some(placeholder) = placeholder {
+            editor.set_placeholder_text(placeholder, cx);
+        }
+        editor.set_completion_provider(Some(variable_provider.clone()));
+        editor.set_semantics_provider(Some(variable_provider.clone()));
+        if let Some(text) = text {
+            editor.set_text(text, window, cx);
+        }
+        editor
+    })
+}
+
 struct KeyValueRow {
     key: Entity<Editor>,
     value: Entity<Editor>,
@@ -641,31 +765,29 @@ fn new_kv_row(
     window: &mut Window,
     cx: &mut App,
 ) -> KeyValueRow {
-    let key = cx.new(|cx| {
-        let mut editor = Editor::single_line(window, cx);
-        editor.set_placeholder_text("Key", cx);
-        editor.set_completion_provider(Some(variable_provider.clone()));
-        editor.set_semantics_provider(Some(variable_provider.clone()));
-        if let Some(key) = key {
-            editor.set_text(key, window, cx);
-        }
-        editor
-    });
-    let value = cx.new(|cx| {
-        let mut editor = match kind {
-            RequestKvKind::Param | RequestKvKind::FormUrlEncoded => {
-                Editor::auto_height(1, Some(4), window, cx)
-            }
-            RequestKvKind::Header => Editor::single_line(window, cx),
-        };
-        editor.set_placeholder_text("Value", cx);
-        editor.set_completion_provider(Some(variable_provider.clone()));
-        editor.set_semantics_provider(Some(variable_provider.clone()));
-        if let Some(value) = value {
-            editor.set_text(value, window, cx);
-        }
-        editor
-    });
+    let key = self::new_input(
+        EditorMode::SingleLine,
+        Some("Key"),
+        key,
+        variable_provider,
+        window,
+        cx,
+    );
+    let editor_mode = match kind {
+        RequestKvKind::Param | RequestKvKind::FormUrlEncoded => EditorMode::AutoHeight {
+            min_lines: 1,
+            max_lines: Some(4),
+        },
+        RequestKvKind::Header => EditorMode::SingleLine,
+    };
+    let value = self::new_input(
+        editor_mode,
+        Some("Value"),
+        value,
+        variable_provider,
+        window,
+        cx,
+    );
     KeyValueRow {
         key,
         value,
@@ -848,6 +970,7 @@ impl RequestEditor {
                 | ProjectConfigStoreEvent::ConfigFilesLoaded
                 | ProjectConfigStoreEvent::ActiveEnvironmentChanged => {
                     request_editor.update_variable_highlights(cx);
+                    cx.notify();
                 }
             },
         );
@@ -993,6 +1116,9 @@ impl RequestEditor {
         {
             subscriptions.push(Self::subscribe_to_editor(&row.key, window, cx));
             subscriptions.push(Self::subscribe_to_editor(&row.value, window, cx));
+        }
+        for editor in request.http.auth_editors() {
+            subscriptions.push(Self::subscribe_to_editor(&editor, window, cx));
         }
         subscriptions
     }
@@ -1181,6 +1307,15 @@ impl RequestEditor {
         cx.notify();
     }
 
+    fn set_auth_type(&mut self, auth_type: Option<RequestAuthType>, cx: &mut Context<Self>) {
+        if let RequestEditorState::Ready(request) = &mut self.request
+            && request.http.auth_type != auth_type
+        {
+            request.http.auth_type = auth_type;
+            self.mark_edited(cx);
+        }
+    }
+
     fn set_body_type(
         &mut self,
         body_type: Option<RequestBodyType>,
@@ -1297,6 +1432,41 @@ impl RequestEditor {
                 Some((name, value))
             })
             .collect::<Vec<_>>();
+        let request_auth = match request.http.auth_type {
+            Some(_) => request.http.auth(cx),
+            None => self.project_path(cx).and_then(|request_path| {
+                self.project
+                    .read(cx)
+                    .project_config_store()
+                    .read(cx)
+                    .inherited_auth_for_request(&request_path)
+                    .map(|(_, auth)| auth.clone())
+            }),
+        };
+        let authorization = match request_auth {
+            Some(RequestAuth::Basic { username, password }) => {
+                let username = project::substitute_variables_in_str(&username, &variables);
+                let password = project::substitute_variables_in_str(&password, &variables);
+                let credentials = base64::engine::general_purpose::STANDARD
+                    .encode(format!("{username}:{password}"));
+                Some(format!("Basic {credentials}"))
+            }
+            Some(RequestAuth::Bearer { token, prefix }) => {
+                let token = project::substitute_variables_in_str(&token, &variables)
+                    .trim()
+                    .to_string();
+                let prefix = project::substitute_variables_in_str(
+                    prefix
+                        .as_deref()
+                        .unwrap_or(RequestAuth::DEFAULT_BEARER_PREFIX),
+                    &variables,
+                )
+                .trim()
+                .to_string();
+                Some(format!("{prefix} {token}").trim().to_string())
+            }
+            Some(RequestAuth::None) | None => None,
+        };
         let mut request_headers = Vec::new();
         let mut content_type = None;
         for header in &request.http.headers {
@@ -1308,7 +1478,9 @@ impl RequestEditor {
                 project::substitute_variables_in_str(&header.key.read(cx).text(cx), &variables)
                     .trim()
                     .to_string();
-            if name.is_empty() {
+            if name.is_empty()
+                || (authorization.is_some() && name.eq_ignore_ascii_case("authorization"))
+            {
                 continue;
             }
 
@@ -1319,6 +1491,9 @@ impl RequestEditor {
             } else {
                 request_headers.push((name, value));
             }
+        }
+        if let Some(authorization) = authorization {
+            request_headers.push(("Authorization".to_string(), authorization));
         }
         let request_body = match request.http.body_type {
             Some(
@@ -1721,20 +1896,47 @@ impl RequestEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_tab = self.active_tab;
+        let auth_type_dropdown = (active_tab == RequestEditorTab::Authorization).then(|| {
+            let auth_type = request.http.auth_type;
+            let label = auth_type.map_or("Inherit", |auth_type| auth_type.display_name());
+            let request_editor = cx.weak_entity();
+
+            let context_menu = ContextMenu::build(window, cx, |mut menu, _, _| {
+                for type_option in iter::chain([None], RequestAuthType::iter().map(Some)) {
+                    let request_editor = request_editor.clone();
+                    let display_name =
+                        type_option.map_or("Inherit", |auth_type| auth_type.display_name());
+                    menu = menu.toggleable_entry(
+                        display_name,
+                        type_option == auth_type,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| {
+                            if let Err(error) = request_editor.update(cx, |request_editor, cx| {
+                                request_editor.set_auth_type(type_option, cx);
+                            }) {
+                                log::debug!("Failed to update request auth type: {error:?}");
+                            }
+                        },
+                    );
+                }
+                menu
+            });
+
+            DropdownMenu::new("auth-type", label, context_menu)
+                .variant(DropdownVariant::OutlinedGhost)
+                .trigger_text_size(TextSize::Small)
+                .trigger_icon(IconAsset::CaretDown)
+                .anchor(Anchor::TopRight)
+                .offset(gpui::point(gpui::px(0.0), gpui::px(0.5)))
+        });
         let body_type_dropdown = (active_tab == RequestEditorTab::Body).then(|| {
             let body_type = request.http.body_type;
             let label = body_type.map_or("None", |body_type| body_type.display_name());
             let request_editor = cx.weak_entity();
 
             let context_menu = ContextMenu::build(window, cx, |mut menu, _, _| {
-                for type_option in [
-                    None,
-                    Some(RequestBodyType::Text),
-                    Some(RequestBodyType::Json),
-                    Some(RequestBodyType::Html),
-                    Some(RequestBodyType::Xml),
-                    Some(RequestBodyType::FormUrlEncoded),
-                ] {
+                for type_option in iter::chain([None], RequestBodyType::iter().map(Some)) {
                     let request_editor = request_editor.clone();
                     let display_name =
                         type_option.map_or("None", |body_type| body_type.display_name());
@@ -1778,6 +1980,10 @@ impl RequestEditor {
                 .body
                 .as_ref()
                 .is_some_and(|body| !body.is_empty(cx));
+        let has_auth = matches!(
+            request.http.auth_type,
+            Some(RequestAuthType::Basic | RequestAuthType::Bearer)
+        );
 
         let render_tab =
             |id: ElementId, active: bool, title: SharedString, tab: RequestEditorTab| {
@@ -1795,7 +2001,7 @@ impl RequestEditor {
                     {
                         request.http.form_url_encoded.as_slice()
                     }
-                    RequestEditorTab::Body => &[],
+                    RequestEditorTab::Authorization | RequestEditorTab::Body => &[],
                 };
                 let count = rows
                     .iter()
@@ -1865,7 +2071,8 @@ impl RequestEditor {
                                 )
                             })
                             .when(
-                                tab == RequestEditorTab::Body && has_raw_body_content,
+                                (tab == RequestEditorTab::Authorization && has_auth)
+                                    || (tab == RequestEditorTab::Body && has_raw_body_content),
                                 |this| {
                                     this.child(
                                         Indicator::dot()
@@ -1896,6 +2103,12 @@ impl RequestEditor {
                 RequestEditorTab::Parameters,
             ))
             .child(render_tab(
+                ElementId::Name("authorization-tab".into()),
+                active_tab == RequestEditorTab::Authorization,
+                "Authorization".into(),
+                RequestEditorTab::Authorization,
+            ))
+            .child(render_tab(
                 ElementId::Name("headers-tab".into()),
                 active_tab == RequestEditorTab::Headers,
                 "Headers".into(),
@@ -1907,10 +2120,13 @@ impl RequestEditor {
                 "Body".into(),
                 RequestEditorTab::Body,
             ))
-            .when_some(body_type_dropdown, |this, body_type_dropdown| {
-                this.child(gpui::div().flex_1().min_w_0())
-                    .child(gpui::div().flex_none().child(body_type_dropdown))
-            })
+            .when_some(
+                auth_type_dropdown.or(body_type_dropdown),
+                |this, type_dropdown| {
+                    this.child(gpui::div().flex_1().min_w_0())
+                        .child(gpui::div().flex_none().child(type_dropdown))
+                },
+            )
             .into_any_element()
     }
 
@@ -1924,6 +2140,7 @@ impl RequestEditor {
             RequestEditorTab::Parameters => {
                 self.render_kv_section(&request.http.params, RequestKvKind::Param, window, cx)
             }
+            RequestEditorTab::Authorization => self.render_auth(request, cx),
             RequestEditorTab::Headers => {
                 self.render_kv_section(&request.http.headers, RequestKvKind::Header, window, cx)
             }
@@ -2078,6 +2295,95 @@ impl RequestEditor {
                 window,
                 cx,
             )
+            .into_any_element()
+    }
+
+    fn render_auth(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
+        let fields = match request.http.auth_type {
+            Some(RequestAuthType::Basic) => Some([
+                ("Username", &request.http.basic_auth.username),
+                ("Password", &request.http.basic_auth.password),
+            ]),
+            Some(RequestAuthType::Bearer) => Some([
+                ("Token", &request.http.bearer_auth.token),
+                ("Prefix", &request.http.bearer_auth.prefix),
+            ]),
+            Some(RequestAuthType::None) | None => None,
+        };
+        let auth = if let Some(fields) = fields {
+            gpui::div()
+                .key_context("RequestForm")
+                .flex()
+                .flex_col()
+                .w_full()
+                .px_3()
+                .py_3()
+                .gap_3()
+                .children(
+                    fields
+                        .into_iter()
+                        .map(|(label, editor)| {
+                            gpui::div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(Text::new(label).size(TextSize::Small).color(Color::Default))
+                                .child(gpui::div().flex().child(self::input_box(editor, false, cx)))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+        } else {
+            let message = if request.http.auth_type.is_some() {
+                "No authorization".to_string()
+            } else {
+                let inherited_auth = self.project_path(cx).and_then(|request_path| {
+                    self.project
+                        .read(cx)
+                        .project_config_store()
+                        .read(cx)
+                        .inherited_auth_for_request(&request_path)
+                        .map(|(scope, auth)| (scope, auth.auth_type()))
+                });
+                match inherited_auth {
+                    Some((scope, auth_type)) => {
+                        let source = match scope {
+                            RequestAuthScope::Project => "project".to_string(),
+                            RequestAuthScope::Folder(folder) => {
+                                folder.display(self.path_style(cx)).to_string()
+                            }
+                        };
+                        match auth_type {
+                            RequestAuthType::None => {
+                                format!("No authorization inherited from {source}")
+                            }
+                            RequestAuthType::Basic | RequestAuthType::Bearer => {
+                                format!("{} inherited from {source}", auth_type.display_name())
+                            }
+                        }
+                    }
+                    None => "No authorization inherited".to_string(),
+                }
+            };
+
+            gpui::div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Text::new(message).size(TextSize::Small).color(Color::Muted))
+        };
+        let theme_colors = cx.theme().colors();
+
+        gpui::div()
+            .id("authorization")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .bg(theme_colors.panel_background)
+            .child(auth)
             .into_any_element()
     }
 
@@ -3716,6 +4022,7 @@ mod tests {
                         disabled: false,
                     },
                 ],
+                auth: None,
                 headers: vec![
                     RequestFileHeader {
                         name: "Content-Type".to_string(),
