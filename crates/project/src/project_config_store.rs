@@ -209,15 +209,15 @@ impl ProjectConfigStore {
             .collect()
     }
 
-    pub fn inherited_auth_for_request(
+    pub fn inherited_auth_for_path(
         &self,
-        request_path: &ProjectPath,
+        project_path: &ProjectPath,
     ) -> Option<(RequestAuthScope, &RequestAuth)> {
-        if self.root_worktree_id != Some(request_path.worktree_id) {
+        if self.root_worktree_id != Some(project_path.worktree_id) {
             return None;
         }
 
-        request_path
+        project_path
             .path
             .ancestors()
             .skip(1)
@@ -227,7 +227,13 @@ impl ProjectConfigStore {
                 Some((RequestAuthScope::Folder(folder.clone()), auth))
             })
             .or_else(|| {
-                let auth = self.project_file.as_ref()?.request.auth.as_ref()?;
+                let auth = self
+                    .project_file
+                    .as_ref()?
+                    .request
+                    .auth
+                    .as_ref()
+                    .filter(|auth| !matches!(auth, RequestAuth::None))?;
                 Some((RequestAuthScope::Project, auth))
             })
     }

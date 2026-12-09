@@ -682,7 +682,7 @@ async fn test_request_variables(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn test_inherited_auth_for_request(cx: &mut TestAppContext) {
+async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
 
     let temp_fs = TempFs::new(cx.executor());
@@ -738,7 +738,7 @@ async fn test_inherited_auth_for_request(cx: &mut TestAppContext) {
     project.read_with(cx, |project, cx| {
         let project_config_store = project.project_config_store().read(cx);
         assert_eq!(
-            project_config_store.inherited_auth_for_request(&ProjectPath {
+            project_config_store.inherited_auth_for_path(&ProjectPath {
                 worktree_id,
                 path: Arc::from(rel_path("req1.toml")),
             }),
@@ -751,7 +751,7 @@ async fn test_inherited_auth_for_request(cx: &mut TestAppContext) {
             ))
         );
         assert_eq!(
-            project_config_store.inherited_auth_for_request(&ProjectPath {
+            project_config_store.inherited_auth_for_path(&ProjectPath {
                 worktree_id,
                 path: Arc::from(rel_path("foo/req2.toml")),
             }),
@@ -764,7 +764,7 @@ async fn test_inherited_auth_for_request(cx: &mut TestAppContext) {
             ))
         );
         assert_eq!(
-            project_config_store.inherited_auth_for_request(&ProjectPath {
+            project_config_store.inherited_auth_for_path(&ProjectPath {
                 worktree_id,
                 path: Arc::from(rel_path("foo/bar/req3.toml")),
             }),
@@ -774,7 +774,7 @@ async fn test_inherited_auth_for_request(cx: &mut TestAppContext) {
             ))
         );
         assert_eq!(
-            project_config_store.inherited_auth_for_request(&ProjectPath {
+            project_config_store.inherited_auth_for_path(&ProjectPath {
                 worktree_id,
                 path: Arc::from(rel_path("foo/baz/req4.toml")),
             }),

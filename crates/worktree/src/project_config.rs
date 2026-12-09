@@ -11,6 +11,7 @@ use std::{
 use strum::EnumIter;
 
 use path::RelPath;
+use util::debug_panic;
 
 use crate::{RequestAuth, SCHEMA_VERSION};
 
@@ -110,6 +111,22 @@ impl ConfigFile {
                 environment_file.environment.variables = variables;
             }
             Self::Folder(folder_file) => folder_file.request.variables = variables,
+        }
+    }
+
+    pub fn auth(&self) -> Option<&RequestAuth> {
+        match self {
+            Self::Project(project_file) => project_file.request.auth.as_ref(),
+            Self::Environment(_) => None,
+            Self::Folder(folder_file) => folder_file.request.auth.as_ref(),
+        }
+    }
+
+    pub fn set_auth(&mut self, auth: Option<RequestAuth>) {
+        match self {
+            Self::Project(project_file) => project_file.request.auth = auth,
+            Self::Environment(_) => debug_panic!("environment files have no auth"),
+            Self::Folder(folder_file) => folder_file.request.auth = auth,
         }
     }
 }

@@ -163,6 +163,13 @@ pub enum RequestAuth {
 impl RequestAuth {
     pub const DEFAULT_BEARER_PREFIX: &str = "Bearer";
 
+    pub fn bearer(token: String, prefix: String) -> Self {
+        Self::Bearer {
+            token,
+            prefix: (prefix != Self::DEFAULT_BEARER_PREFIX).then_some(prefix),
+        }
+    }
+
     pub fn auth_type(&self) -> RequestAuthType {
         match self {
             Self::None => RequestAuthType::None,

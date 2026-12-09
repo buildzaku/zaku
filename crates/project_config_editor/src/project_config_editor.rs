@@ -2,23 +2,27 @@ mod items;
 mod persistence;
 
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla, ScrollHandle,
-    SharedString, Subscription, TextStyleRefinement, Window, prelude::*,
+    Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, ScrollHandle, SharedString, Subscription, TextStyleRefinement, Window,
+    prelude::*,
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, iter, rc::Rc};
+use strum::IntoEnumIterator;
 
-use editor::{Editor, EditorEvent, VariableProvider, VariableProviderDelegate};
+use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
 use path::PathStyle;
 use project::{
     ConfigFile, ConfigFileKind, ConfigFileState, ConfigFileType, EnvironmentColor, Project,
-    ProjectConfigBuffer, ProjectConfigBufferEvent, ProjectPath, Variable,
-    project_config_store::{ProjectConfigStoreEvent, VariableScope},
+    ProjectConfigBuffer, ProjectConfigBufferEvent, ProjectPath, RequestAuth, RequestAuthType,
+    Variable,
+    project_config_store::{ProjectConfigStoreEvent, RequestAuthScope, VariableScope},
 };
 use theme::GlobalTheme;
 use ui::{
     ActiveTheme, Button, ButtonCommon, ButtonSize, ButtonVariant, Checkbox, Clickable, Color,
-    FixedWidth, Icon, IconAsset, IconButton, IconSize, ScrollAxes, Scrollbars, Text, TextCommon,
-    TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    ContextMenu, DropdownMenu, DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset,
+    IconButton, IconPosition, IconSize, Indicator, LineHeightStyle, ScrollAxes, Scrollbars,
+    StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 
 pub fn init(cx: &mut App) {
@@ -51,6 +55,77 @@ impl VariableRow {
             });
         }
     }
+}
+
+struct BasicAuth {
+    username: Entity<Editor>,
+    password: Entity<Editor>,
+}
+
+struct BearerAuth {
+    token: Entity<Editor>,
+    prefix: Entity<Editor>,
+}
+
+struct AuthFields {
+    auth_type: Option<RequestAuthType>,
+    basic_auth: BasicAuth,
+    bearer_auth: BearerAuth,
+    _input_subscriptions: Vec<Subscription>,
+}
+
+impl AuthFields {
+    fn auth(&self, cx: &App) -> Option<RequestAuth> {
+        self.auth_type.map(|auth_type| match auth_type {
+            RequestAuthType::None => RequestAuth::None,
+            RequestAuthType::Basic => RequestAuth::Basic {
+                username: self.basic_auth.username.read(cx).text(cx),
+                password: self.basic_auth.password.read(cx).text(cx),
+            },
+            RequestAuthType::Bearer => RequestAuth::bearer(
+                self.bearer_auth.token.read(cx).text(cx),
+                self.bearer_auth.prefix.read(cx).text(cx),
+            ),
+        })
+    }
+
+    fn editors(&self) -> [Entity<Editor>; 4] {
+        [
+            self.basic_auth.username.clone(),
+            self.basic_auth.password.clone(),
+            self.bearer_auth.token.clone(),
+            self.bearer_auth.prefix.clone(),
+        ]
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectConfigEditorTab {
+    Variables,
+    Authorization,
+}
+
+fn new_input(
+    mode: EditorMode,
+    placeholder: Option<&str>,
+    text: Option<&str>,
+    variable_provider: &Rc<VariableProvider<ProjectConfigEditorVariableDelegate>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Editor> {
+    cx.new(|cx| {
+        let buffer = Editor::empty_buffer(cx);
+        let mut editor = Editor::new(mode, buffer, window, cx);
+        if let Some(placeholder) = placeholder {
+            editor.set_placeholder_text(placeholder, cx);
+        }
+        editor.set_completion_provider(Some(variable_provider.clone()));
+        editor.set_semantics_provider(Some(variable_provider.clone()));
+        if let Some(text) = text {
+            editor.set_text(text, window, cx);
+        }
+        editor
+    })
 }
 
 #[derive(Debug, PartialEq)]
@@ -272,8 +347,13 @@ pub enum ProjectConfigEditorEvent {
 }
 
 enum ProjectConfigEditorState {
-    Ready(Vec<VariableRow>),
-    Invalid { error: String },
+    Ready {
+        rows: Vec<VariableRow>,
+        auth_fields: Option<AuthFields>,
+    },
+    Invalid {
+        error: String,
+    },
 }
 
 pub struct ProjectConfigEditor {
@@ -282,7 +362,9 @@ pub struct ProjectConfigEditor {
     buffer: Entity<ProjectConfigBuffer>,
     variable_provider: Rc<VariableProvider<ProjectConfigEditorVariableDelegate>>,
     state: ProjectConfigEditorState,
+    active_tab: ProjectConfigEditorTab,
     saved_variables: Option<Vec<Variable>>,
+    saved_auth: Option<RequestAuth>,
     variables_scroll_handle: ScrollHandle,
     _buffer_subscription: Subscription,
     _project_config_store_subscription: Subscription,
@@ -302,7 +384,7 @@ impl ProjectConfigEditor {
                 buffer: buffer.clone(),
             }));
         let config_file = buffer.read(cx).config_file().clone();
-        let (state, saved_variables) =
+        let (state, saved_variables, saved_auth) =
             Self::state_from_config_file(config_file, &variable_provider, window, cx);
         let buffer_subscription = cx.subscribe_in(
             &buffer,
@@ -324,7 +406,7 @@ impl ProjectConfigEditor {
                     }
                     ProjectConfigBufferEvent::Reloaded => {
                         let config_file = buffer.read(cx).config_file().clone();
-                        let (state, saved_variables) = Self::state_from_config_file(
+                        let (state, saved_variables, saved_auth) = Self::state_from_config_file(
                             config_file,
                             &project_config_editor.variable_provider,
                             window,
@@ -332,6 +414,7 @@ impl ProjectConfigEditor {
                         );
                         project_config_editor.state = state;
                         project_config_editor.saved_variables = saved_variables;
+                        project_config_editor.saved_auth = saved_auth;
                         project_config_editor.update_variable_highlights(cx);
                         cx.emit(ProjectConfigEditorEvent::TitleChanged);
                         cx.notify();
@@ -348,6 +431,7 @@ impl ProjectConfigEditor {
                 | ProjectConfigStoreEvent::ConfigFilesLoaded
                 | ProjectConfigStoreEvent::ActiveEnvironmentChanged => {
                     project_config_editor.update_variable_highlights(cx);
+                    cx.notify();
                 }
             },
         );
@@ -362,7 +446,9 @@ impl ProjectConfigEditor {
             buffer,
             variable_provider,
             state,
+            active_tab: ProjectConfigEditorTab::Variables,
             saved_variables,
+            saved_auth,
             variables_scroll_handle: ScrollHandle::new(),
             _buffer_subscription: buffer_subscription,
             _project_config_store_subscription: project_config_store_subscription,
@@ -377,7 +463,11 @@ impl ProjectConfigEditor {
         variable_provider: &Rc<VariableProvider<ProjectConfigEditorVariableDelegate>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (ProjectConfigEditorState, Option<Vec<Variable>>) {
+    ) -> (
+        ProjectConfigEditorState,
+        Option<Vec<Variable>>,
+        Option<RequestAuth>,
+    ) {
         match config_file {
             ConfigFileState::Parsed(config_file) => {
                 let variables = config_file.variables();
@@ -392,9 +482,35 @@ impl ProjectConfigEditor {
                     .filter(|variable| !is_empty_variable(variable))
                     .cloned()
                     .collect();
-                (ProjectConfigEditorState::Ready(rows), Some(saved_variables))
+                let auth_fields = match &config_file {
+                    ConfigFile::Project(_) => Some(Self::new_auth_fields(
+                        config_file
+                            .auth()
+                            .filter(|auth| !matches!(auth, RequestAuth::None)),
+                        variable_provider,
+                        window,
+                        cx,
+                    )),
+                    ConfigFile::Folder(_) => Some(Self::new_auth_fields(
+                        config_file.auth(),
+                        variable_provider,
+                        window,
+                        cx,
+                    )),
+                    ConfigFile::Environment(_) => None,
+                };
+                let saved_auth = auth_fields
+                    .as_ref()
+                    .and_then(|auth_fields| auth_fields.auth(cx));
+                (
+                    ProjectConfigEditorState::Ready { rows, auth_fields },
+                    Some(saved_variables),
+                    saved_auth,
+                )
             }
-            ConfigFileState::Invalid(error) => (ProjectConfigEditorState::Invalid { error }, None),
+            ConfigFileState::Invalid(error) => {
+                (ProjectConfigEditorState::Invalid { error }, None, None)
+            }
         }
     }
 
@@ -412,16 +528,17 @@ impl ProjectConfigEditor {
             }
             editor
         });
-        let value = cx.new(|cx| {
-            let mut editor = Editor::auto_height(1, Some(4), window, cx);
-            editor.set_placeholder_text("Value", cx);
-            editor.set_completion_provider(Some(variable_provider.clone()));
-            editor.set_semantics_provider(Some(variable_provider.clone()));
-            if let Some(variable) = variable {
-                editor.set_text(&variable.value, window, cx);
-            }
-            editor
-        });
+        let value = self::new_input(
+            EditorMode::AutoHeight {
+                min_lines: 1,
+                max_lines: Some(4),
+            },
+            Some("Value"),
+            variable.map(|variable| variable.value.as_str()),
+            variable_provider,
+            window,
+            cx,
+        );
         let input_subscriptions = [&name, &value]
             .into_iter()
             .map(|editor| {
@@ -449,20 +566,112 @@ impl ProjectConfigEditor {
         row
     }
 
+    fn new_auth_fields(
+        auth: Option<&RequestAuth>,
+        variable_provider: &Rc<VariableProvider<ProjectConfigEditorVariableDelegate>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AuthFields {
+        let (username, password) = match auth {
+            Some(RequestAuth::Basic { username, password }) => {
+                (username.as_str(), password.as_str())
+            }
+            Some(RequestAuth::None | RequestAuth::Bearer { .. }) | None => ("", ""),
+        };
+        let (token, prefix) = match auth {
+            Some(RequestAuth::Bearer { token, prefix }) => (
+                token.as_str(),
+                prefix
+                    .as_deref()
+                    .unwrap_or(RequestAuth::DEFAULT_BEARER_PREFIX),
+            ),
+            Some(RequestAuth::None | RequestAuth::Basic { .. }) | None => {
+                ("", RequestAuth::DEFAULT_BEARER_PREFIX)
+            }
+        };
+        let basic_auth = BasicAuth {
+            username: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(username),
+                variable_provider,
+                window,
+                cx,
+            ),
+            password: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(password),
+                variable_provider,
+                window,
+                cx,
+            ),
+        };
+        let bearer_auth = BearerAuth {
+            token: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(token),
+                variable_provider,
+                window,
+                cx,
+            ),
+            prefix: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(prefix),
+                variable_provider,
+                window,
+                cx,
+            ),
+        };
+        let input_subscriptions = [
+            &basic_auth.username,
+            &basic_auth.password,
+            &bearer_auth.token,
+            &bearer_auth.prefix,
+        ]
+        .into_iter()
+        .map(|editor| {
+            cx.subscribe_in(
+                editor,
+                window,
+                |project_config_editor, _, event: &EditorEvent, _, cx| {
+                    if *event == EditorEvent::BufferEdited {
+                        project_config_editor.mark_edited(cx);
+                    }
+                },
+            )
+        })
+        .collect();
+
+        AuthFields {
+            auth_type: auth.map(RequestAuth::auth_type),
+            basic_auth,
+            bearer_auth,
+            _input_subscriptions: input_subscriptions,
+        }
+    }
+
     fn mark_edited(&mut self, cx: &mut Context<Self>) {
-        let ProjectConfigEditorState::Ready(rows) = &self.state else {
+        let ProjectConfigEditorState::Ready { rows, auth_fields } = &self.state else {
             return;
         };
 
         let variables = self::variables_from_rows(rows, cx);
+        let auth = auth_fields.as_ref().map(|auth_fields| auth_fields.auth(cx));
         let is_dirty = self
             .saved_variables
             .as_ref()
-            .is_some_and(|saved_variables| *saved_variables != variables);
+            .is_some_and(|saved_variables| *saved_variables != variables)
+            || auth.as_ref().is_some_and(|auth| *auth != self.saved_auth);
         let dirty_changed = self.buffer.update(cx, |buffer, cx| {
             if let ConfigFileState::Parsed(config_file) = buffer.config_file() {
                 let mut config_file = config_file.clone();
                 config_file.set_variables(variables);
+                if let Some(auth) = auth {
+                    config_file.set_auth(auth);
+                }
                 buffer.set_config_file(ConfigFileState::Parsed(config_file), cx);
             }
             buffer.set_dirty(is_dirty, cx)
@@ -477,15 +686,31 @@ impl ProjectConfigEditor {
     }
 
     fn update_variable_highlights(&self, cx: &mut Context<Self>) {
-        let ProjectConfigEditorState::Ready(rows) = &self.state else {
+        let ProjectConfigEditorState::Ready { rows, auth_fields } = &self.state else {
             return;
         };
 
         let variables = self::scoped_variables(&self.project, &self.buffer, cx);
-        for row in rows {
-            row.value.update(cx, |editor, cx| {
+        for editor in rows
+            .iter()
+            .map(|row| row.value.clone())
+            .chain(auth_fields.iter().flat_map(AuthFields::editors))
+        {
+            editor.update(cx, |editor, cx| {
                 editor.highlight_variables(variables.as_deref(), cx);
             });
+        }
+    }
+
+    fn set_auth_type(&mut self, auth_type: Option<RequestAuthType>, cx: &mut Context<Self>) {
+        if let ProjectConfigEditorState::Ready {
+            auth_fields: Some(auth_fields),
+            ..
+        } = &mut self.state
+            && auth_fields.auth_type != auth_type
+        {
+            auth_fields.auth_type = auth_type;
+            self.mark_edited(cx);
         }
     }
 
@@ -500,7 +725,7 @@ impl ProjectConfigEditor {
     fn title(&self, cx: &App) -> SharedString {
         let buffer = self.buffer.read(cx);
         match buffer.file_type() {
-            ConfigFileType::Project => SharedString::from("Project Variables"),
+            ConfigFileType::Project => SharedString::from("Project Settings"),
             ConfigFileType::Environment => buffer
                 .file()
                 .path
@@ -563,9 +788,9 @@ impl ProjectConfigEditor {
             .bg(cx.theme().colors().panel_background)
             .child(
                 Text::new(match self.buffer.read(cx).file_type() {
-                    ConfigFileType::Project => "Invalid Project Variables",
+                    ConfigFileType::Project => "Invalid Project Settings",
                     ConfigFileType::Environment => "Invalid Environment",
-                    ConfigFileType::Folder => "Invalid Folder Variables",
+                    ConfigFileType::Folder => "Invalid Folder Settings",
                 })
                 .size(TextSize::Large)
                 .color(Color::Error),
@@ -578,7 +803,7 @@ impl ProjectConfigEditor {
         rows: &[VariableRow],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let variables = rows.iter().map(|row| row.variable(cx)).collect::<Vec<_>>();
         let rows = rows
             .iter()
@@ -597,7 +822,7 @@ impl ProjectConfigEditor {
                 .on_click(cx.listener(
                     move |project_config_editor, new_state: &ToggleState, _, cx| {
                         let disabled = !new_state.selected();
-                        if let ProjectConfigEditorState::Ready(rows) =
+                        if let ProjectConfigEditorState::Ready { rows, .. } =
                             &mut project_config_editor.state
                             && let Some(row) = rows.get_mut(index)
                             && row.disabled != disabled
@@ -622,7 +847,7 @@ impl ProjectConfigEditor {
                     .icon_color(Color::Muted)
                     .tooltip(Tooltip::text("Remove"))
                     .on_click(cx.listener(move |project_config_editor, _, _, cx| {
-                        let ProjectConfigEditorState::Ready(rows) =
+                        let ProjectConfigEditorState::Ready { rows, .. } =
                             &mut project_config_editor.state
                         else {
                             return;
@@ -693,11 +918,348 @@ impl ProjectConfigEditor {
                     window,
                     cx,
                 );
-                if let ProjectConfigEditorState::Ready(rows) = &mut project_config_editor.state {
+                if let ProjectConfigEditorState::Ready { rows, .. } =
+                    &mut project_config_editor.state
+                {
                     rows.push(row);
                 }
                 project_config_editor.mark_edited(cx);
             }));
+        let theme_colors = cx.theme().colors();
+
+        gpui::div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .child(
+                gpui::div()
+                    .id("variables")
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.variables_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .pl_2()
+                    .pr_6()
+                    .gap_2()
+                    .py_3()
+                    .children(rows)
+                    .child(gpui::div().flex().items_center().pl_1().child(add_button)),
+            )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("variables-scrollbar")
+                    .tracked_scroll_handle(&self.variables_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        theme_colors.scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
+            )
+            .into_any_element()
+    }
+
+    fn render_tab_bar(
+        &self,
+        rows: &[VariableRow],
+        auth_fields: &AuthFields,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_tab = self.active_tab;
+        let auth_type_dropdown = (active_tab == ProjectConfigEditorTab::Authorization).then(|| {
+            let is_folder = self.buffer.read(cx).file_type() == ConfigFileType::Folder;
+            let auth_type = auth_fields.auth_type;
+            let none_label = if is_folder { "Inherit" } else { "None" };
+            let label = auth_type.map_or(none_label, |auth_type| auth_type.display_name());
+            let project_config_editor = cx.weak_entity();
+
+            let context_menu = ContextMenu::build(window, cx, |mut menu, _, _| {
+                for type_option in iter::chain(
+                    [None],
+                    RequestAuthType::iter()
+                        .filter(|auth_type| is_folder || *auth_type != RequestAuthType::None)
+                        .map(Some),
+                ) {
+                    let project_config_editor = project_config_editor.clone();
+                    let display_name =
+                        type_option.map_or(none_label, |auth_type| auth_type.display_name());
+                    menu = menu.toggleable_entry(
+                        display_name,
+                        type_option == auth_type,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| {
+                            if let Err(error) =
+                                project_config_editor.update(cx, |project_config_editor, cx| {
+                                    project_config_editor.set_auth_type(type_option, cx);
+                                })
+                            {
+                                log::debug!("Failed to update auth type: {error:?}");
+                            }
+                        },
+                    );
+                }
+                menu
+            });
+
+            DropdownMenu::new("auth-type", label, context_menu)
+                .variant(DropdownVariant::OutlinedGhost)
+                .trigger_text_size(TextSize::Small)
+                .trigger_icon(IconAsset::CaretDown)
+                .anchor(Anchor::TopRight)
+                .offset(gpui::point(gpui::px(0.0), gpui::px(0.5)))
+        });
+        let theme_colors = cx.theme().colors();
+        let has_auth = matches!(
+            auth_fields.auth_type,
+            Some(RequestAuthType::Basic | RequestAuthType::Bearer)
+        );
+
+        let render_tab =
+            |id: ElementId, active: bool, title: SharedString, tab: ProjectConfigEditorTab| {
+                let theme_colors = cx.theme().colors();
+                let text_color = if active {
+                    Color::Custom(theme_colors.panel_tab_active_foreground)
+                } else {
+                    Color::Custom(theme_colors.panel_tab_inactive_foreground)
+                };
+                let count = match tab {
+                    ProjectConfigEditorTab::Variables => rows
+                        .iter()
+                        .filter(|row| !row.disabled && !is_empty_variable(&row.variable(cx)))
+                        .count(),
+                    ProjectConfigEditorTab::Authorization => 0,
+                };
+
+                gpui::div()
+                    .id(id.clone())
+                    .debug_selector(|| format!("TAB-{id}"))
+                    .relative()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .min_w(DynamicSpacing::Base48.px(cx))
+                    .px(DynamicSpacing::Base08.px(cx))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |project_config_editor, _, _, cx| {
+                        cx.stop_propagation();
+                        if project_config_editor.active_tab != tab {
+                            project_config_editor.active_tab = tab;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        gpui::div()
+                            .relative()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .h_full()
+                            .when(active, |this| {
+                                this.child(
+                                    gpui::div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(DynamicSpacing::Base01.px(cx))
+                                        .bg(theme_colors.panel_tab_active_foreground),
+                                )
+                            })
+                            .child(
+                                Text::new(title)
+                                    .size(TextSize::Small)
+                                    .line_height_style(LineHeightStyle::Compact)
+                                    .weight(FontWeight::MEDIUM)
+                                    .color(text_color)
+                                    .single_line(),
+                            )
+                            .when(count > 0, |this| {
+                                this.child(
+                                    gpui::div()
+                                        .flex_none()
+                                        .px_1()
+                                        .py_0p5()
+                                        .rounded_sm()
+                                        .bg(theme_colors.element_background)
+                                        .tabular_figures(cx)
+                                        .child(
+                                            Text::new(count.to_string())
+                                                .size(TextSize::XSmall)
+                                                .line_height_style(LineHeightStyle::Compact)
+                                                .color(text_color)
+                                                .single_line(),
+                                        ),
+                                )
+                            })
+                            .when(
+                                tab == ProjectConfigEditorTab::Authorization && has_auth,
+                                |this| {
+                                    this.child(
+                                        Indicator::dot()
+                                            .color(Color::Muted)
+                                            .size(ui::rems_from_px(4.0_f32)),
+                                    )
+                                },
+                            ),
+                    )
+            };
+
+        gpui::div()
+            .id("project-config-editor-tabs")
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(DynamicSpacing::Base36.px(cx))
+            .pl_1()
+            .pr_2()
+            .border_b_1()
+            .border_color(theme_colors.border)
+            .bg(theme_colors.panel_tab_bar_background)
+            .child(render_tab(
+                ElementId::Name("variables-tab".into()),
+                active_tab == ProjectConfigEditorTab::Variables,
+                "Variables".into(),
+                ProjectConfigEditorTab::Variables,
+            ))
+            .child(render_tab(
+                ElementId::Name("authorization-tab".into()),
+                active_tab == ProjectConfigEditorTab::Authorization,
+                "Authorization".into(),
+                ProjectConfigEditorTab::Authorization,
+            ))
+            .when_some(auth_type_dropdown, |this, auth_type_dropdown| {
+                this.child(gpui::div().flex_1().min_w_0())
+                    .child(gpui::div().flex_none().child(auth_type_dropdown))
+            })
+            .into_any_element()
+    }
+
+    fn render_auth(&self, auth_fields: &AuthFields, cx: &mut Context<Self>) -> AnyElement {
+        let fields = match auth_fields.auth_type {
+            Some(RequestAuthType::Basic) => Some([
+                ("Username", &auth_fields.basic_auth.username),
+                ("Password", &auth_fields.basic_auth.password),
+            ]),
+            Some(RequestAuthType::Bearer) => Some([
+                ("Token", &auth_fields.bearer_auth.token),
+                ("Prefix", &auth_fields.bearer_auth.prefix),
+            ]),
+            Some(RequestAuthType::None) | None => None,
+        };
+        let auth = if let Some(fields) = fields {
+            gpui::div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .px_3()
+                .py_3()
+                .gap_3()
+                .children(
+                    fields
+                        .into_iter()
+                        .map(|(label, editor)| {
+                            gpui::div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(Text::new(label).size(TextSize::Small).color(Color::Default))
+                                .child(
+                                    gpui::div()
+                                        .flex()
+                                        .child(self::input_box(editor, false, None, cx)),
+                                )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+        } else {
+            let message = if auth_fields.auth_type.is_some()
+                || self.buffer.read(cx).file_type() != ConfigFileType::Folder
+            {
+                "No authorization".to_string()
+            } else {
+                let inherited_auth = self.project_path(cx).and_then(|project_path| {
+                    let Some(ConfigFileKind::Folder(folder)) =
+                        ConfigFileKind::for_path(&project_path.path)
+                    else {
+                        return None;
+                    };
+                    self.project
+                        .read(cx)
+                        .project_config_store()
+                        .read(cx)
+                        .inherited_auth_for_path(&ProjectPath {
+                            worktree_id: project_path.worktree_id,
+                            path: folder,
+                        })
+                        .map(|(scope, auth)| (scope, auth.auth_type()))
+                });
+                match inherited_auth {
+                    Some((scope, auth_type)) => {
+                        let source = match scope {
+                            RequestAuthScope::Project => "project".to_string(),
+                            RequestAuthScope::Folder(folder) => {
+                                folder.display(self.path_style(cx)).to_string()
+                            }
+                        };
+                        match auth_type {
+                            RequestAuthType::None => {
+                                format!("No authorization inherited from {source}")
+                            }
+                            RequestAuthType::Basic | RequestAuthType::Bearer => {
+                                format!("{} inherited from {source}", auth_type.display_name())
+                            }
+                        }
+                    }
+                    None => "No authorization inherited".to_string(),
+                }
+            };
+
+            gpui::div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Text::new(message).size(TextSize::Small).color(Color::Muted))
+        };
+
+        gpui::div()
+            .id("authorization")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .child(auth)
+            .into_any_element()
+    }
+
+    fn render_config_file(
+        &self,
+        rows: &[VariableRow],
+        auth_fields: Option<&AuthFields>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tab_bar =
+            auth_fields.map(|auth_fields| self.render_tab_bar(rows, auth_fields, window, cx));
+        let content = match (auth_fields, self.active_tab) {
+            (Some(auth_fields), ProjectConfigEditorTab::Authorization) => {
+                self.render_auth(auth_fields, cx)
+            }
+            (Some(_), ProjectConfigEditorTab::Variables) | (None, _) => {
+                self.render_variables(rows, window, cx)
+            }
+        };
         let theme_colors = cx.theme().colors();
 
         gpui::div()
@@ -708,42 +1270,8 @@ impl ProjectConfigEditor {
             .flex_1()
             .min_h_0()
             .bg(theme_colors.panel_background)
-            .child(
-                gpui::div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        gpui::div()
-                            .id("variables")
-                            .flex()
-                            .flex_col()
-                            .track_scroll(&self.variables_scroll_handle)
-                            .size_full()
-                            .min_w_0()
-                            .overflow_y_scroll()
-                            .pl_2()
-                            .pr_6()
-                            .gap_2()
-                            .py_3()
-                            .children(rows)
-                            .child(gpui::div().flex().items_center().pl_1().child(add_button)),
-                    )
-                    .custom_scrollbars(
-                        Scrollbars::new(ScrollAxes::Vertical)
-                            .id("variables-scrollbar")
-                            .tracked_scroll_handle(&self.variables_scroll_handle)
-                            .with_track_along(
-                                ScrollAxes::Vertical,
-                                theme_colors.scrollbar_track_background,
-                                TrackLayout::Overlay,
-                            ),
-                        window,
-                        cx,
-                    ),
-            )
+            .children(tab_bar)
+            .child(content)
     }
 }
 
@@ -758,7 +1286,9 @@ impl Focusable for ProjectConfigEditor {
 impl Render for ProjectConfigEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.state {
-            ProjectConfigEditorState::Ready(rows) => self.render_variables(rows, window, cx),
+            ProjectConfigEditorState::Ready { rows, auth_fields } => {
+                self.render_config_file(rows, auth_fields.as_ref(), window, cx)
+            }
             ProjectConfigEditorState::Invalid { error } => self.render_invalid(error, cx),
         }
         .key_context("ProjectConfigEditor")
@@ -855,7 +1385,7 @@ mod tests {
         });
 
         project_config_editor.update_in(cx, |editor, window, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             let row = rows.first().unwrap();
@@ -951,7 +1481,7 @@ mod tests {
         let add_button_bounds = cx.debug_bounds("BUTTON-variable-add").unwrap();
         cx.simulate_click(add_button_bounds.center(), Modifiers::default());
         project_editor.update_in(cx, |editor, window, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             let row = rows.first().unwrap();
@@ -1014,7 +1544,7 @@ mod tests {
         let add_button_bounds = cx.debug_bounds("BUTTON-variable-add").unwrap();
         cx.simulate_click(add_button_bounds.center(), Modifiers::default());
         foo_editor.update_in(cx, |editor, window, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             let row = rows.first().unwrap();
@@ -1105,7 +1635,7 @@ mod tests {
             .unwrap();
 
         project_config_editor.update_in(cx, |editor, window, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             let row = rows.first().unwrap();
@@ -1211,7 +1741,7 @@ mod tests {
             .unwrap();
 
         project_config_editor.update_in(cx, |editor, window, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             let row = rows.first().unwrap();
@@ -1380,7 +1910,7 @@ mod tests {
         cx.run_until_parked();
 
         project_config_editor.read_with(cx, |editor, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             assert_eq!(
@@ -1466,7 +1996,7 @@ mod tests {
 
         let (variable1_name_editor, variable2_editor, variable3_editor, variable4_editor) =
             dev_editor.read_with(cx, |editor, _| {
-                let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+                let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                     panic!("expected project config editor to be ready");
                 };
                 (
@@ -1498,7 +2028,7 @@ mod tests {
         variable2_cx
             .assert_variable_highlights("http://«{{host}}»", [HighlightKey::VariableUndefined]);
 
-        let project_variables_editor = workspace
+        let project_settings_editor = workspace
             .update_in(cx, |workspace, window, cx| {
                 workspace.open_path(
                     (worktree_id, rel_path(".zaku/project.toml")).into(),
@@ -1513,8 +2043,8 @@ mod tests {
             .downcast::<ProjectConfigEditor>()
             .unwrap();
 
-        let project_variable2_editor = project_variables_editor.read_with(cx, |editor, _| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+        let project_variable2_editor = project_settings_editor.read_with(cx, |editor, _| {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             rows[1].value.clone()
@@ -1643,7 +2173,7 @@ mod tests {
             .downcast::<ProjectConfigEditor>()
             .unwrap();
         let project_value_editor = project_editor.read_with(cx, |editor, _| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             rows[1].value.clone()
@@ -1674,7 +2204,7 @@ mod tests {
             .downcast::<ProjectConfigEditor>()
             .unwrap();
         let dev_value_editor = dev_editor.read_with(cx, |editor, _| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             rows[1].value.clone()
@@ -1705,7 +2235,7 @@ mod tests {
             .downcast::<ProjectConfigEditor>()
             .unwrap();
         let bar_value_editor = bar_editor.read_with(cx, |editor, _| {
-            let ProjectConfigEditorState::Ready(rows) = &editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &editor.state else {
                 panic!("expected project config editor to be ready");
             };
             rows[1].value.clone()

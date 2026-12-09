@@ -319,13 +319,10 @@ impl RequestHttp {
                 username: self.basic_auth.username.read(cx).text(cx),
                 password: self.basic_auth.password.read(cx).text(cx),
             },
-            RequestAuthType::Bearer => {
-                let prefix = self.bearer_auth.prefix.read(cx).text(cx);
-                RequestAuth::Bearer {
-                    token: self.bearer_auth.token.read(cx).text(cx),
-                    prefix: (prefix != RequestAuth::DEFAULT_BEARER_PREFIX).then_some(prefix),
-                }
-            }
+            RequestAuthType::Bearer => RequestAuth::bearer(
+                self.bearer_auth.token.read(cx).text(cx),
+                self.bearer_auth.prefix.read(cx).text(cx),
+            ),
         })
     }
 
@@ -1439,7 +1436,7 @@ impl RequestEditor {
                     .read(cx)
                     .project_config_store()
                     .read(cx)
-                    .inherited_auth_for_request(&request_path)
+                    .inherited_auth_for_path(&request_path)
                     .map(|(_, auth)| auth.clone())
             }),
         };
@@ -2341,7 +2338,7 @@ impl RequestEditor {
                         .read(cx)
                         .project_config_store()
                         .read(cx)
-                        .inherited_auth_for_request(&request_path)
+                        .inherited_auth_for_path(&request_path)
                         .map(|(scope, auth)| (scope, auth.auth_type()))
                 });
                 match inherited_auth {

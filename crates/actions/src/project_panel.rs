@@ -49,8 +49,8 @@ gpui::actions!(
         Rename,
         /// Open the selected entry.
         Open,
-        /// Open the variables of the selected folder.
-        OpenFolderVariables,
+        /// Open the settings of the selected folder.
+        OpenFolderSettings,
         /// Toggle focus on the project panel.
         ToggleFocus
     ]
