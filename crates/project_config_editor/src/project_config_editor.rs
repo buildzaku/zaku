@@ -1587,6 +1587,220 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_save_auth_from_project_config_editor(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                ".zaku": {
+                    "project.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        auth = { type = "none" }
+                        variables = [{ name = "token", value = "test-token" }]
+                    "#},
+                },
+                "foo": {
+                    ".zaku": {
+                        "folder.toml": indoc! {r#"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                            variables = [{ name = "user_id", value = "1" }]
+                        "#},
+                    },
+                },
+                "req1.toml": "",
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap());
+        let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+        cx.run_until_parked();
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        let project_editor = workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(
+                    (worktree_id, rel_path(".zaku/project.toml")).into(),
+                    None,
+                    true,
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap()
+            .downcast::<ProjectConfigEditor>()
+            .unwrap();
+
+        project_editor.read_with(cx, |editor, cx| {
+            assert!(!editor.is_dirty(cx));
+        });
+        project.read_with(cx, |project, cx| {
+            assert_eq!(
+                project
+                    .project_config_store()
+                    .read(cx)
+                    .inherited_auth_for_path(&ProjectPath {
+                        worktree_id,
+                        path: Arc::from(rel_path("req1.toml")),
+                    }),
+                None
+            );
+        });
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
+            })
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+
+        project_editor.read_with(cx, |editor, cx| {
+            assert!(!editor.is_dirty(cx));
+        });
+        assert_eq!(
+            temp_fs
+                .load("project/.zaku/project.toml".as_ref())
+                .await
+                .unwrap(),
+            indoc! {r#"
+                [meta]
+                version = 1
+
+                [request]
+                variables = [{ name = "token", value = "test-token" }]
+            "#}
+        );
+
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-auth-type").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-Bearer Token").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+        project_editor.update_in(cx, |editor, window, cx| {
+            let ProjectConfigEditorState::Ready {
+                auth_fields: Some(auth_fields),
+                ..
+            } = &editor.state
+            else {
+                panic!("expected project config editor to be ready");
+            };
+            auth_fields.bearer_auth.token.update(cx, |editor, cx| {
+                editor.set_text("{{token}}", window, cx);
+            });
+        });
+
+        project_editor.read_with(cx, |editor, cx| {
+            assert!(editor.is_dirty(cx));
+        });
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
+            })
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+
+        project_editor.read_with(cx, |editor, cx| {
+            assert!(!editor.is_dirty(cx));
+        });
+        assert_eq!(
+            temp_fs
+                .load("project/.zaku/project.toml".as_ref())
+                .await
+                .unwrap(),
+            indoc! {r#"
+                [meta]
+                version = 1
+
+                [request]
+                auth = { type = "bearer", token = "{{token}}" }
+                variables = [{ name = "token", value = "test-token" }]
+            "#}
+        );
+
+        let foo_editor = workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(
+                    (worktree_id, rel_path("foo/.zaku/folder.toml")).into(),
+                    None,
+                    true,
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap()
+            .downcast::<ProjectConfigEditor>()
+            .unwrap();
+
+        foo_editor.read_with(cx, |editor, cx| {
+            assert!(!editor.is_dirty(cx));
+        });
+
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-auth-type").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-Inherit").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+
+        foo_editor.read_with(cx, |editor, cx| {
+            assert!(editor.is_dirty(cx));
+        });
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
+            })
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+
+        foo_editor.read_with(cx, |editor, cx| {
+            assert!(!editor.is_dirty(cx));
+        });
+        assert_eq!(
+            temp_fs
+                .load("project/foo/.zaku/folder.toml".as_ref())
+                .await
+                .unwrap(),
+            indoc! {r#"
+                [meta]
+                version = 1
+
+                [request]
+                variables = [{ name = "user_id", value = "1" }]
+            "#}
+        );
+    }
+
+    #[gpui::test]
     async fn test_save_conflicting_project_config_editor(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
 
