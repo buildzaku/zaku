@@ -64,6 +64,7 @@ impl RenderOnce for Link {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         gpui::div()
             .id(self.text.clone())
+            .debug_selector(|| format!("LINK-{}", self.text))
             .cursor_pointer()
             .text_ui_size(self.text_size, cx)
             .text_color(self.color.color(cx))

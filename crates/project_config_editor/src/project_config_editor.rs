@@ -1861,6 +1861,82 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_open_inherited_auth_settings_from_folder_settings(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                ".zaku": {
+                    "project.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        auth = { type = "bearer", token = "{{token}}" }
+                        variables = [{ name = "token", value = "test-token" }]
+                    "#},
+                },
+                "foo": {
+                    ".zaku": {
+                        "folder.toml": indoc! {r#"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            variables = [{ name = "user_id", value = "1" }]
+                        "#},
+                    },
+                },
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap());
+        let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+        cx.run_until_parked();
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(
+                    (worktree_id, rel_path("foo/.zaku/folder.toml")).into(),
+                    None,
+                    true,
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap()
+            .downcast::<ProjectConfigEditor>()
+            .unwrap();
+
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let link_bounds = cx.debug_bounds("LINK-project").unwrap();
+        cx.simulate_click(link_bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+
+        let project_editor = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_item_as::<ProjectConfigEditor>(cx).unwrap()
+        });
+        project_editor.read_with(cx, |editor, cx| {
+            assert_eq!(
+                editor.project_path(cx),
+                Some((worktree_id, rel_path(".zaku/project.toml")).into())
+            );
+            assert!(editor.active_tab == ProjectConfigEditorTab::Authorization);
+        });
+    }
+
+    #[gpui::test]
     async fn test_save_conflicting_project_config_editor(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
 
