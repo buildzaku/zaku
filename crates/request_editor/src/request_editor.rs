@@ -38,7 +38,7 @@ use theme::{ActiveTheme, GlobalTheme};
 use ui::{
     Button, ButtonCommon, ButtonSize, ButtonVariant, Clickable, Color, ContextMenu, DropdownMenu,
     DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconPosition,
-    IconSize, Indicator, LineHeightStyle, ScrollAxes, Scrollbars, StyledTypography, Text,
+    IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars, StyledTypography, Text,
     TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
@@ -2330,8 +2330,8 @@ impl RequestEditor {
                         .collect::<Vec<_>>(),
                 )
         } else {
-            let message = if request.http.auth_type.is_some() {
-                "No authorization".to_string()
+            let (message, source) = if request.http.auth_type.is_some() {
+                ("No authorization".to_string(), None)
             } else {
                 let inherited_auth = self.project_path(cx).and_then(|request_path| {
                     self.project
@@ -2343,22 +2343,22 @@ impl RequestEditor {
                 });
                 match inherited_auth {
                     Some((scope, auth_type)) => {
-                        let source = match scope {
-                            RequestAuthScope::Project => "project".to_string(),
-                            RequestAuthScope::Folder(folder) => {
-                                folder.display(self.path_style(cx)).to_string()
+                        let message = match auth_type {
+                            RequestAuthType::None => "No authorization inherited from".to_string(),
+                            RequestAuthType::Basic | RequestAuthType::Bearer => {
+                                format!("{} inherited from", auth_type.display_name())
                             }
                         };
-                        match auth_type {
-                            RequestAuthType::None => {
-                                format!("No authorization inherited from {source}")
-                            }
-                            RequestAuthType::Basic | RequestAuthType::Bearer => {
-                                format!("{} inherited from {source}", auth_type.display_name())
-                            }
-                        }
+                        let source = match scope {
+                            RequestAuthScope::Project => ("project".to_string(), None),
+                            RequestAuthScope::Folder(folder) => (
+                                folder.display(self.path_style(cx)).to_string(),
+                                Some(folder.as_unix_str().to_string()),
+                            ),
+                        };
+                        (message, Some(source))
                     }
-                    None => "No authorization inherited".to_string(),
+                    None => ("No authorization inherited".to_string(), None),
                 }
             };
 
@@ -2368,7 +2368,25 @@ impl RequestEditor {
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap_1()
                 .child(Text::new(message).size(TextSize::Small).color(Color::Muted))
+                .when_some(source, |this, (source, folder)| {
+                    this.child(
+                        Link::new(source)
+                            .text_size(TextSize::Small)
+                            .color(Color::Muted)
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(
+                                        actions::project_config_editor::OpenAuthorizationSettings {
+                                            folder: folder.clone(),
+                                        },
+                                    ),
+                                    cx,
+                                );
+                            }),
+                    )
+                })
         };
         let theme_colors = cx.theme().colors();
 

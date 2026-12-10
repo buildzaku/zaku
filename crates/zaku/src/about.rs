@@ -102,11 +102,9 @@ impl Render for AboutWindow {
                     .child(gpui::div().text_right().child(Text::new("Commit")))
                     .child(
                         gpui::div().flex().flex_shrink_1().child(
-                            Link::new(
-                                short_sha,
-                                format!("{ZAKU_REPOSITORY}/commits/{ZAKU_COMMIT_SHA}"),
-                            )
-                            .font_buffer(),
+                            Link::new(short_sha)
+                                .url(format!("{ZAKU_REPOSITORY}/commits/{ZAKU_COMMIT_SHA}"))
+                                .font_buffer(),
                         ),
                     ),
             )

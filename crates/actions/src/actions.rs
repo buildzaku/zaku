@@ -5,6 +5,7 @@ pub mod environment_selector;
 pub mod git;
 pub mod menu;
 pub mod pane;
+pub mod project_config_editor;
 pub mod project_panel;
 pub mod projects;
 pub mod recent_projects;

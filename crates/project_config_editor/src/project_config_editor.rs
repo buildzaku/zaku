@@ -10,7 +10,7 @@ use std::{collections::HashMap, iter, rc::Rc};
 use strum::IntoEnumIterator;
 
 use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
-use path::PathStyle;
+use path::{PathStyle, RelPath};
 use project::{
     ConfigFile, ConfigFileKind, ConfigFileState, ConfigFileType, EnvironmentColor, Project,
     ProjectConfigBuffer, ProjectConfigBufferEvent, ProjectPath, RequestAuth, RequestAuthType,
@@ -21,13 +21,55 @@ use theme::GlobalTheme;
 use ui::{
     ActiveTheme, Button, ButtonCommon, ButtonSize, ButtonVariant, Checkbox, Clickable, Color,
     ContextMenu, DropdownMenu, DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset,
-    IconButton, IconPosition, IconSize, Indicator, LineHeightStyle, ScrollAxes, Scrollbars,
+    IconButton, IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars,
     StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
+use util::ResultExt;
+use workspace::Workspace;
 
 pub fn init(cx: &mut App) {
     workspace::register_project_item::<ProjectConfigEditor>(cx);
     workspace::register_serializable_item::<ProjectConfigEditor>(cx);
+
+    cx.observe_new(|workspace: &mut Workspace, _, _| {
+        workspace.register_action(
+            |workspace,
+             action: &actions::project_config_editor::OpenAuthorizationSettings,
+             window,
+             cx| {
+                let Some(worktree) = workspace.project().read(cx).root_worktree(cx) else {
+                    return;
+                };
+                let path = match &action.folder {
+                    Some(folder) => {
+                        let Some(folder) = RelPath::from_unix_str(folder).log_err() else {
+                            return;
+                        };
+                        folder.join(path::project_folder_file_relative_path())
+                    }
+                    None => path::project_config_file_relative_path().into_arc(),
+                };
+                let project_path = ProjectPath {
+                    worktree_id: worktree.read(cx).id(),
+                    path,
+                };
+                let open_task = workspace.open_path(project_path, None, true, window, cx);
+                cx.spawn_in(window, async move |_, cx| {
+                    let item = open_task.await?;
+                    if let Some(project_config_editor) = item.downcast::<ProjectConfigEditor>() {
+                        project_config_editor.update(cx, |project_config_editor, cx| {
+                            project_config_editor.active_tab =
+                                ProjectConfigEditorTab::Authorization;
+                            cx.notify();
+                        });
+                    }
+                    anyhow::Ok(())
+                })
+                .detach_and_log_err(cx);
+            },
+        );
+    })
+    .detach();
 }
 
 struct VariableRow {
@@ -1181,10 +1223,10 @@ impl ProjectConfigEditor {
                         .collect::<Vec<_>>(),
                 )
         } else {
-            let message = if auth_fields.auth_type.is_some()
+            let (message, source) = if auth_fields.auth_type.is_some()
                 || self.buffer.read(cx).file_type() != ConfigFileType::Folder
             {
-                "No authorization".to_string()
+                ("No authorization".to_string(), None)
             } else {
                 let inherited_auth = self.project_path(cx).and_then(|project_path| {
                     let Some(ConfigFileKind::Folder(folder)) =
@@ -1204,22 +1246,22 @@ impl ProjectConfigEditor {
                 });
                 match inherited_auth {
                     Some((scope, auth_type)) => {
-                        let source = match scope {
-                            RequestAuthScope::Project => "project".to_string(),
-                            RequestAuthScope::Folder(folder) => {
-                                folder.display(self.path_style(cx)).to_string()
+                        let message = match auth_type {
+                            RequestAuthType::None => "No authorization inherited from".to_string(),
+                            RequestAuthType::Basic | RequestAuthType::Bearer => {
+                                format!("{} inherited from", auth_type.display_name())
                             }
                         };
-                        match auth_type {
-                            RequestAuthType::None => {
-                                format!("No authorization inherited from {source}")
-                            }
-                            RequestAuthType::Basic | RequestAuthType::Bearer => {
-                                format!("{} inherited from {source}", auth_type.display_name())
-                            }
-                        }
+                        let source = match scope {
+                            RequestAuthScope::Project => ("project".to_string(), None),
+                            RequestAuthScope::Folder(folder) => (
+                                folder.display(self.path_style(cx)).to_string(),
+                                Some(folder.as_unix_str().to_string()),
+                            ),
+                        };
+                        (message, Some(source))
                     }
-                    None => "No authorization inherited".to_string(),
+                    None => ("No authorization inherited".to_string(), None),
                 }
             };
 
@@ -1229,7 +1271,25 @@ impl ProjectConfigEditor {
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap_1()
                 .child(Text::new(message).size(TextSize::Small).color(Color::Muted))
+                .when_some(source, |this, (source, folder)| {
+                    this.child(
+                        Link::new(source)
+                            .text_size(TextSize::Small)
+                            .color(Color::Muted)
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(
+                                        actions::project_config_editor::OpenAuthorizationSettings {
+                                            folder: folder.clone(),
+                                        },
+                                    ),
+                                    cx,
+                                );
+                            }),
+                    )
+                })
         };
 
         gpui::div()
