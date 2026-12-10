@@ -307,6 +307,7 @@ fn test_action_namespaces(cx: &mut TestAppContext) {
                 "git".to_string(),
                 "menu".to_string(),
                 "pane".to_string(),
+                "project_config_editor".to_string(),
                 "project_panel".to_string(),
                 "projects".to_string(),
                 "recent_projects".to_string(),
