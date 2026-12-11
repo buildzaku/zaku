@@ -25,7 +25,9 @@ use session::Session;
 use settings::SettingsStore;
 use theme::LoadThemes;
 use util_macros::path;
-use workspace::{AppState, ItemHandle, OpenMode, OpenResult, Root, Workspace, WorkspaceDb};
+use workspace::{
+    AppState, ItemHandle, OpenMode, OpenResult, Root, Workspace, WorkspaceDb, pane::PaneEvent,
+};
 use worktree::{Worktree, WorktreeModelHandle};
 
 fn init_test(app_state: Arc<AppState>, app_db: AppDatabase, cx: &mut TestAppContext) {
@@ -2693,15 +2695,23 @@ async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext)
     .await;
 
     let mut cx = VisualTestContext::from_window(open_result.window.into(), cx);
+    let pane = open_result
+        .workspace
+        .read_with(&cx, |workspace, _| workspace.pane().clone());
     let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
     cx.simulate_click(tab_bounds.center(), Modifiers::default());
     let link_bounds = cx.debug_bounds("LINK-foo").unwrap();
     cx.simulate_click(link_bounds.center(), Modifiers::default());
+    pane.condition::<PaneEvent>(&cx, |pane, cx| {
+        pane.active_item()
+            .and_then(|item| item.project_path(cx))
+            .is_some_and(|project_path| {
+                project_path.path.as_ref() == rel_path("foo/.zaku/folder.toml")
+            })
+    })
+    .await;
     cx.run_until_parked();
 
-    let pane = open_result
-        .workspace
-        .read_with(&cx, |workspace, _| workspace.pane().clone());
     assert_eq!(
         pane.read_with(&cx, |pane, cx| {
             pane.active_item().and_then(|item| item.project_path(cx))

@@ -2440,17 +2440,15 @@ impl RequestEditor {
                         Link::new(source)
                             .text_size(TextSize::Small)
                             .color(Color::Muted)
-                            .on_click({
-                                let focus_handle = self.focus_handle.clone();
-                                move |_, window, cx| {
-                                    focus_handle.dispatch_action(
-                                        &actions::project_config_editor::OpenAuthorizationSettings {
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(
+                                        actions::project_config_editor::OpenAuthorizationSettings {
                                             folder: folder.clone(),
                                         },
-                                        window,
-                                        cx,
-                                    );
-                                }
+                                    ),
+                                    cx,
+                                );
                             }),
                     )
                 })

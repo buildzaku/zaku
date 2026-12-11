@@ -1344,17 +1344,15 @@ impl ProjectConfigEditor {
                         Link::new(source)
                             .text_size(TextSize::Small)
                             .color(Color::Muted)
-                            .on_click({
-                                let focus_handle = self.focus_handle.clone();
-                                move |_, window, cx| {
-                                    focus_handle.dispatch_action(
-                                        &actions::project_config_editor::OpenAuthorizationSettings {
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(
+                                        actions::project_config_editor::OpenAuthorizationSettings {
                                             folder: folder.clone(),
                                         },
-                                        window,
-                                        cx,
-                                    );
-                                }
+                                    ),
+                                    cx,
+                                );
                             }),
                     )
                 })
@@ -1438,7 +1436,7 @@ mod tests {
     use settings::SettingsStore;
     use theme::LoadThemes;
     use util_macros::path;
-    use workspace::{AppState, Item, build_workspace};
+    use workspace::{AppState, Item, build_workspace, pane::PaneEvent};
     use worktree::WorktreeModelHandle;
 
     fn init_test(app_state: Arc<AppState>, cx: &mut TestAppContext) {
@@ -1970,6 +1968,7 @@ mod tests {
         let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
         cx.run_until_parked();
         let (workspace, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
 
         workspace
             .update_in(cx, |workspace, window, cx| {
@@ -1990,6 +1989,14 @@ mod tests {
         cx.simulate_click(tab_bounds.center(), Modifiers::default());
         let link_bounds = cx.debug_bounds("LINK-project").unwrap();
         cx.simulate_click(link_bounds.center(), Modifiers::default());
+        pane.condition::<PaneEvent>(cx, |pane, cx| {
+            pane.active_item()
+                .and_then(|item| item.project_path(cx))
+                .is_some_and(|project_path| {
+                    project_path.path.as_ref() == rel_path(".zaku/project.toml")
+                })
+        })
+        .await;
         cx.run_until_parked();
 
         let project_editor = workspace.update_in(cx, |workspace, _, cx| {
