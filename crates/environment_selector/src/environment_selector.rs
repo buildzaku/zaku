@@ -3,7 +3,7 @@ use gpui::{
     Action, AnyElement, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     Rems, SharedString, Subscription, Task, Window, prelude::*,
 };
-use std::{iter, sync::Arc};
+use std::sync::Arc;
 
 use picker::{Picker, PickerDelegate};
 use project::{EnvironmentColor, Project, ProjectEvent, ProjectPath};
@@ -187,12 +187,12 @@ impl EnvironmentSelectorDelegate {
             });
         let environments = missing_environment
             .into_iter()
-            .chain(iter::once(Environment {
+            .chain([Environment {
                 name: None,
                 project_path: None,
                 color: None,
                 is_missing: false,
-            }))
+            }])
             .chain(environment_files.into_iter().map(|(name, project_path)| {
                 Environment {
                     name: Some(name.to_string()),

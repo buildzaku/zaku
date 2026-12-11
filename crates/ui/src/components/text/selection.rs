@@ -889,7 +889,7 @@ mod tests {
             for source_index in source
                 .char_indices()
                 .map(|(index, _)| index)
-                .chain(std::iter::once(source.len()))
+                .chain([source.len()])
             {
                 pretty_assertions::assert_eq!(text.to_rendered_index(source_index), source_index);
                 pretty_assertions::assert_eq!(text.to_source_index(source_index), source_index);

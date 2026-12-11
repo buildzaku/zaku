@@ -25,7 +25,9 @@ use session::Session;
 use settings::SettingsStore;
 use theme::LoadThemes;
 use util_macros::path;
-use workspace::{AppState, ItemHandle, OpenMode, OpenResult, Root, Workspace, WorkspaceDb};
+use workspace::{
+    AppState, ItemHandle, OpenMode, OpenResult, Root, Workspace, WorkspaceDb, pane::PaneEvent,
+};
 use worktree::{Worktree, WorktreeModelHandle};
 
 fn init_test(app_state: Arc<AppState>, app_db: AppDatabase, cx: &mut TestAppContext) {
@@ -39,6 +41,7 @@ fn init_test(app_state: Arc<AppState>, app_db: AppDatabase, cx: &mut TestAppCont
         project_panel::init(cx);
         editor::init(cx);
         request_editor::init(cx);
+        project_config_editor::init(cx);
         response_panel::init(cx);
         recent_projects::init(cx);
         environment_selector::init(cx);
@@ -2643,6 +2646,82 @@ async fn test_response_panel_auto_hidden_without_context(cx: &mut TestAppContext
     open_result.workspace.read_with(cx, |workspace, cx| {
         assert!(!workspace.is_panel_open::<ResponsePanel>(cx));
     });
+}
+
+#[gpui::test]
+async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let app_db = AppDatabase::test_new();
+    let temp_fs = TempFs::new(cx.executor());
+    let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+    init_test(app_state.clone(), app_db, cx);
+
+    temp_fs.insert_tree(
+        "project",
+        json!({
+            "foo": {
+                ".zaku": {
+                    "folder.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                    "#},
+                },
+                "req1.toml": indoc! {r#"
+                    [meta]
+                    version = 1
+
+                    [http]
+                    method = "GET"
+                    url = "https://api.zaku.dev/users/1"
+                "#},
+            }
+        }),
+    );
+
+    let project_path = temp_fs.path().join("project");
+    let (open_result, worktree) = open_workspace(project_path, app_state, cx).await;
+    let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+    cx.run_until_parked();
+
+    open_path(
+        open_result.window,
+        ProjectPath::from((worktree_id, rel_path("foo/req1.toml"))),
+        cx,
+    )
+    .await;
+
+    let mut cx = VisualTestContext::from_window(open_result.window.into(), cx);
+    let pane = open_result
+        .workspace
+        .read_with(&cx, |workspace, _| workspace.pane().clone());
+    let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+    cx.simulate_click(tab_bounds.center(), Modifiers::default());
+    let link_bounds = cx.debug_bounds("LINK-foo").unwrap();
+    cx.simulate_click(link_bounds.center(), Modifiers::default());
+    pane.condition::<PaneEvent>(&cx, |pane, cx| {
+        pane.active_item()
+            .and_then(|item| item.project_path(cx))
+            .is_some_and(|project_path| {
+                project_path.path.as_ref() == rel_path("foo/.zaku/folder.toml")
+            })
+    })
+    .await;
+    cx.run_until_parked();
+
+    assert_eq!(
+        pane.read_with(&cx, |pane, cx| {
+            pane.active_item().and_then(|item| item.project_path(cx))
+        }),
+        Some(ProjectPath::from((
+            worktree_id,
+            rel_path("foo/.zaku/folder.toml")
+        )))
+    );
+    assert!(cx.debug_bounds("BUTTON-auth-type").is_some());
 }
 
 #[gpui::test]

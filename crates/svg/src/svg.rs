@@ -43,6 +43,8 @@ pub enum IconAsset {
     Copy,
     Dash,
     Download,
+    Eye,
+    EyeOff,
     File,
     FileLock,
     FileToml,

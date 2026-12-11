@@ -85,6 +85,7 @@ ashpd = { version = "0.13", default-features = false, features = ["async-io", "n
 async-lock = { version = "3.4" }
 async-process = { version = "2.5" }
 async-trait = { version = "0.1" }
+base64 = { version = "0.23" }
 bytes = { version = "1.11" }
 clap = { version = "4.6", features = ["derive"] }
 clock = { git = "https://github.com/zed-industries/zed", rev = "e4fa164225", package = "clock" }

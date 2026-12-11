@@ -43,14 +43,14 @@ pub fn init(cx: &mut App) {
 
 #[derive(Clone, Copy, PartialEq)]
 enum SelectedEntry {
-    ProjectVariables,
+    ProjectSettings,
     Environment(ProjectEntryId),
 }
 
 impl SelectedEntry {
     fn for_path(project: &Entity<Project>, path: &RelPath, cx: &App) -> Option<Self> {
         match ConfigFileType::for_path(path)? {
-            ConfigFileType::Project => Some(Self::ProjectVariables),
+            ConfigFileType::Project => Some(Self::ProjectSettings),
             ConfigFileType::Environment => {
                 let worktree = project.read(cx).root_worktree(cx)?;
                 let entry_id = worktree.read(cx).entry_for_path(path)?.id;
@@ -69,21 +69,21 @@ struct EnvironmentEntry {
 }
 
 enum VariablesListEntry {
-    ProjectVariables,
+    ProjectSettings,
     Environment(EnvironmentEntry),
 }
 
 impl VariablesListEntry {
     fn path(&self) -> Arc<RelPath> {
         match self {
-            Self::ProjectVariables => path::project_config_file_relative_path().into_arc(),
+            Self::ProjectSettings => path::project_config_file_relative_path().into_arc(),
             Self::Environment(environment) => environment.path.clone(),
         }
     }
 
     fn selected_entry(&self) -> SelectedEntry {
         match self {
-            Self::ProjectVariables => SelectedEntry::ProjectVariables,
+            Self::ProjectSettings => SelectedEntry::ProjectSettings,
             Self::Environment(environment) => SelectedEntry::Environment(environment.entry_id),
         }
     }
@@ -271,13 +271,13 @@ impl VariablesPanel {
         }
         environments.sort_by(|left, right| path::natural_sort(&left.name, &right.name));
 
-        iter::once(VariablesListEntry::ProjectVariables)
-            .chain(
-                environments
-                    .into_iter()
-                    .map(VariablesListEntry::Environment),
-            )
-            .collect()
+        iter::chain(
+            [VariablesListEntry::ProjectSettings],
+            environments
+                .into_iter()
+                .map(VariablesListEntry::Environment),
+        )
+        .collect()
     }
 
     fn load_entry_metadata_for_environments(&mut self, cx: &mut Context<Self>) {
@@ -301,7 +301,7 @@ impl VariablesPanel {
             .index_for_selection(cx)
             .and_then(|index| self.entries(cx).into_iter().nth(index))?
         {
-            VariablesListEntry::ProjectVariables => None,
+            VariablesListEntry::ProjectSettings => None,
             VariablesListEntry::Environment(environment) => {
                 (environment.entry_id != Self::NEW_ENTRY_ID).then_some(environment)
             }
@@ -789,7 +789,7 @@ impl VariablesPanel {
             .entries(cx)
             .into_iter()
             .filter_map(|entry| match entry {
-                VariablesListEntry::ProjectVariables => None,
+                VariablesListEntry::ProjectSettings => None,
                 VariablesListEntry::Environment(environment) => Some(environment.entry_id),
             })
             .collect::<Vec<_>>();
@@ -858,7 +858,7 @@ impl VariablesPanel {
                         path: environment.path,
                     };
                     menu.submenu("Color", move |mut menu, _, _| {
-                        for color in iter::once(None).chain(EnvironmentColor::iter().map(Some)) {
+                        for color in iter::chain([None], EnvironmentColor::iter().map(Some)) {
                             let project = project.clone();
                             let project_path = project_path.clone();
                             let display_name = color.map_or("None", |color| color.display_name());
@@ -1133,7 +1133,7 @@ impl VariablesPanel {
             .is_some_and(|metadata| metadata.is_invalid);
         let active_environment = project.project_config_store().read(cx).active_environment();
         let is_active = match &entry {
-            VariablesListEntry::ProjectVariables => false,
+            VariablesListEntry::ProjectSettings => false,
             VariablesListEntry::Environment(environment) => {
                 active_environment == Some(environment.name.as_ref())
             }
@@ -1164,11 +1164,11 @@ impl VariablesPanel {
         };
         let icon_color = entry_text_color(is_marked);
         let (icon, name) = match entry {
-            VariablesListEntry::ProjectVariables => (
+            VariablesListEntry::ProjectSettings => (
                 Icon::new(IconAsset::SquareInset)
                     .size(IconSize::XSmall)
                     .color(icon_color),
-                SharedString::from("Project Variables"),
+                SharedString::from("Project Settings"),
             ),
             VariablesListEntry::Environment(environment) => (
                 if is_invalid {
@@ -1664,8 +1664,8 @@ mod tests {
                                 SharedString::from(format!("[EDITOR: '{name}']"))
                             }
                         }
-                        (None, VariablesListEntry::ProjectVariables) => {
-                            SharedString::from("Project Variables")
+                        (None, VariablesListEntry::ProjectSettings) => {
+                            SharedString::from("Project Settings")
                         }
                         (None, VariablesListEntry::Environment(environment)) => environment.name,
                     };
@@ -1743,13 +1743,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &[
-                "Project Variables",
-                "Dev",
-                "Prod",
-                "Staging-9",
-                "Staging-10"
-            ]
+            &["Project Settings", "Dev", "Prod", "Staging-9", "Staging-10"]
         );
 
         project
@@ -1840,7 +1834,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod"]
+            &["Project Settings", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1848,7 +1842,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1856,7 +1850,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1864,7 +1858,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected"]
+            &["Project Settings", "Dev", "Prod  <== selected"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1872,7 +1866,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected"]
+            &["Project Settings", "Dev", "Prod  <== selected"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1880,7 +1874,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected", "Prod"]
+            &["Project Settings", "Dev  <== selected", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1888,7 +1882,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1896,7 +1890,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected", "Prod"]
+            &["Project Settings", "Dev  <== selected", "Prod"]
         );
 
         temp_fs
@@ -1911,7 +1905,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Prod"]
+            &["Project Settings", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1919,7 +1913,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Prod"]
+            &["Project Settings  <== selected", "Prod"]
         );
     }
 
@@ -1962,7 +1956,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev"]
+            &["Project Settings  <== selected", "Dev"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -1979,9 +1973,9 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected  <== marked", "Dev"]
+            &["Project Settings  <== selected  <== marked", "Dev"]
         );
-        let project_variables_editor = workspace.update_in(cx, |workspace, _, cx| {
+        let project_settings_editor = workspace.update_in(cx, |workspace, _, cx| {
             workspace.active_item_as::<ProjectConfigEditor>(cx).unwrap()
         });
 
@@ -1993,7 +1987,7 @@ mod tests {
         workspace.update_in(cx, |workspace, _, cx| {
             assert_eq!(
                 workspace.active_item_as::<ProjectConfigEditor>(cx),
-                Some(project_variables_editor)
+                Some(project_settings_editor)
             );
         });
 
@@ -2014,7 +2008,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected  <== marked"]
+            &["Project Settings", "Dev  <== selected  <== marked"]
         );
         workspace.update_in(cx, |workspace, _, cx| {
             assert!(
@@ -2079,7 +2073,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod"]
+            &["Project Settings", "Dev", "Prod"]
         );
 
         workspace
@@ -2098,7 +2092,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected  <== marked", "Prod"]
+            &["Project Settings", "Dev  <== selected  <== marked", "Prod"]
         );
 
         workspace
@@ -2117,7 +2111,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected  <== marked"]
+            &["Project Settings", "Dev", "Prod  <== selected  <== marked"]
         );
 
         workspace
@@ -2136,7 +2130,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected"]
+            &["Project Settings", "Dev", "Prod  <== selected"]
         );
 
         let dev_tab_bounds = cx.debug_bounds("TAB-0").unwrap();
@@ -2144,7 +2138,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected  <== marked", "Prod"]
+            &["Project Settings", "Dev  <== selected  <== marked", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2152,7 +2146,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== marked", "Prod  <== selected"]
+            &["Project Settings", "Dev  <== marked", "Prod  <== selected"]
         );
     }
 
@@ -2180,7 +2174,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables"]
+            &["Project Settings"]
         );
 
         let new_environment_button_bounds = cx
@@ -2193,7 +2187,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "[EDITOR: '']  <== selected"]
+            &["Project Settings", "[EDITOR: '']  <== selected"]
         );
 
         panel
@@ -2217,7 +2211,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected  <== marked"]
+            &["Project Settings", "Dev  <== selected  <== marked"]
         );
         workspace.update_in(cx, |workspace, _, cx| {
             assert!(
@@ -2278,7 +2272,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected"]
+            &["Project Settings", "Dev", "Prod  <== selected"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2287,7 +2281,7 @@ mod tests {
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
             &[
-                "Project Variables",
+                "Project Settings",
                 "[EDITOR: '']  <== selected",
                 "Dev",
                 "Prod"
@@ -2382,7 +2376,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected"]
+            &["Project Settings", "Dev", "Prod  <== selected"]
         );
     }
 
@@ -2432,7 +2426,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2457,7 +2451,7 @@ mod tests {
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
             &[
-                "Project Variables",
+                "Project Settings",
                 "Dev",
                 "[EDITOR: 'Dev copy']  <== selected  <== marked",
                 "Prod",
@@ -2486,7 +2480,7 @@ mod tests {
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
             &[
-                "Project Variables",
+                "Project Settings",
                 "Dev",
                 "Dev copy",
                 "[EDITOR: 'Dev copy 1']  <== selected  <== marked",
@@ -2548,7 +2542,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2563,7 +2557,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "[EDITOR: 'Dev']  <== selected", "Prod"]
+            &["Project Settings", "[EDITOR: 'Dev']  <== selected", "Prod"]
         );
 
         let confirm = panel.update_in(cx, |panel, window, cx| {
@@ -2587,7 +2581,7 @@ mod tests {
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
             &[
-                "Project Variables",
+                "Project Settings",
                 "[PROCESSING: 'Dev 2']  <== selected",
                 "Prod",
             ]
@@ -2597,7 +2591,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev 2  <== selected", "Prod"]
+            &["Project Settings", "Dev 2  <== selected", "Prod"]
         );
         project.read_with(cx, |project, cx| {
             assert_eq!(
@@ -2673,7 +2667,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2681,7 +2675,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected", "Prod"]
+            &["Project Settings", "Dev  <== selected", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2692,7 +2686,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "[EDITOR: 'Dev']  <== selected", "Prod"]
+            &["Project Settings", "[EDITOR: 'Dev']  <== selected", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2742,7 +2736,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected", "Prod"]
+            &["Project Settings", "Dev  <== selected", "Prod"]
         );
     }
 
@@ -2788,7 +2782,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected"]
+            &["Project Settings", "Dev  <== selected"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2796,7 +2790,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "[EDITOR: 'Dev']  <== selected"]
+            &["Project Settings", "[EDITOR: 'Dev']  <== selected"]
         );
         panel.update_in(cx, |panel, window, cx| {
             assert!(
@@ -2809,7 +2803,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "[EDITOR: 'Dev']  <== selected"]
+            &["Project Settings", "[EDITOR: 'Dev']  <== selected"]
         );
     }
 
@@ -2868,7 +2862,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod", "Staging"]
+            &["Project Settings  <== selected", "Dev", "Prod", "Staging"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2879,7 +2873,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected", "Staging"]
+            &["Project Settings", "Dev", "Prod  <== selected", "Staging"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2899,7 +2893,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Staging  <== selected"]
+            &["Project Settings", "Dev", "Staging  <== selected"]
         );
         assert!(
             temp_fs
@@ -2975,7 +2969,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected"]
+            &["Project Settings", "Dev", "Prod  <== selected"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -2992,7 +2986,7 @@ mod tests {
         assert_eq!(pane.read_with(cx, |pane, _| pane.items_len()), 1);
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev", "Prod  <== selected  <== marked"]
+            &["Project Settings", "Dev", "Prod  <== selected  <== marked"]
         );
 
         panel.update_in(cx, |panel, window, cx| {
@@ -3012,7 +3006,7 @@ mod tests {
 
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables", "Dev  <== selected"]
+            &["Project Settings", "Dev  <== selected"]
         );
         assert_eq!(pane.read_with(cx, |pane, _| pane.items_len()), 0);
         project_config_store.read_with(cx, |project_config_store, _| {
@@ -3092,7 +3086,7 @@ mod tests {
         });
         assert_eq!(
             visible_entries_as_strings(&panel, cx),
-            &["Project Variables  <== selected", "Dev", "Prod"]
+            &["Project Settings  <== selected", "Dev", "Prod"]
         );
 
         panel.update_in(cx, |panel, window, cx| {

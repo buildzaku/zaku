@@ -13,11 +13,12 @@ pub use project_config_buffer::{ProjectConfigBuffer, ProjectConfigBufferEvent};
 pub use request_buffer::{RequestBuffer, RequestBufferEvent};
 pub use worktree::{
     ConfigFile, ConfigFileKind, ConfigFileState, ConfigFileType, Entry, EntryKind,
-    EnvironmentColor, File, ProjectEntryId, RequestFile, RequestFileBody, RequestFileBodyType,
-    RequestFileFormField, RequestFileHeader, RequestFileHttp, RequestFileMeta, RequestFileParam,
-    RequestFileState, Snapshot, UpdatedEntriesSet, UpdatedGitRepositoriesSet, UpdatedGitRepository,
-    Variable, Worktree, WorktreeId, is_variable_name_char, request_method_short_name,
-    substitute_variables_in_str, variable_ranges_in_str,
+    EnvironmentColor, File, ProjectEntryId, RequestAuth, RequestAuthType, RequestFile,
+    RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader, RequestFileHttp,
+    RequestFileMeta, RequestFileParam, RequestFileState, Snapshot, UpdatedEntriesSet,
+    UpdatedGitRepositoriesSet, UpdatedGitRepository, Variable, Worktree, WorktreeId,
+    is_variable_name_char, request_method_short_name, substitute_variables_in_str,
+    variable_ranges_in_str,
 };
 
 use anyhow::anyhow;

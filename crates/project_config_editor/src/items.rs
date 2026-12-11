@@ -88,18 +88,18 @@ impl Item for ProjectConfigEditor {
             (ProjectConfigEditorState::Invalid { .. }, _) => Icon::new(IconAsset::WarningCircle)
                 .size(IconSize::Small)
                 .color(Color::Error),
-            (ProjectConfigEditorState::Ready(_), ConfigFileType::Project) => {
+            (ProjectConfigEditorState::Ready { .. }, ConfigFileType::Project) => {
                 Icon::new(IconAsset::SquareInset)
                     .size(IconSize::XSmall)
                     .color(entry_text_color(params.selected))
             }
-            (ProjectConfigEditorState::Ready(_), ConfigFileType::Environment) => {
+            (ProjectConfigEditorState::Ready { .. }, ConfigFileType::Environment) => {
                 editor::environment_icon(
                     self.environment_color(cx),
                     entry_text_color(params.selected),
                 )
             }
-            (ProjectConfigEditorState::Ready(_), ConfigFileType::Folder) => {
+            (ProjectConfigEditorState::Ready { .. }, ConfigFileType::Folder) => {
                 Icon::new(IconAsset::Folder)
                     .size(IconSize::XSmall)
                     .color(entry_text_color(params.selected))
@@ -168,7 +168,8 @@ impl Item for ProjectConfigEditor {
     }
 
     fn can_save(&self, cx: &App) -> bool {
-        matches!(&self.state, ProjectConfigEditorState::Ready(_)) && self.project_path(cx).is_some()
+        matches!(&self.state, ProjectConfigEditorState::Ready { .. })
+            && self.project_path(cx).is_some()
     }
 
     fn save(
@@ -178,7 +179,7 @@ impl Item for ProjectConfigEditor {
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<()>> {
         let buffer = self.buffer.clone();
-        let ProjectConfigEditorState::Ready(rows) = &self.state else {
+        let ProjectConfigEditorState::Ready { rows, auth_fields } = &self.state else {
             return Task::ready(Err(anyhow!("Cannot save invalid config file")));
         };
         let variables = crate::variables_from_rows(rows, cx);
@@ -188,10 +189,14 @@ impl Item for ProjectConfigEditor {
         {
             return Task::ready(Err(anyhow!("Cannot save invalid variable names")));
         }
+        let auth = auth_fields.as_ref().map(|auth_fields| auth_fields.auth(cx));
         buffer.update(cx, |buffer, cx| {
             if let ConfigFileState::Parsed(config_file) = buffer.config_file() {
                 let mut config_file = config_file.clone();
                 config_file.set_variables(variables.clone());
+                if let Some(auth) = auth.clone() {
+                    config_file.set_auth(auth);
+                }
                 buffer.set_config_file(ConfigFileState::Parsed(config_file), cx);
             }
         });
@@ -203,6 +208,9 @@ impl Item for ProjectConfigEditor {
                 .await?;
             this.update(cx, |project_config_editor, cx| {
                 project_config_editor.saved_variables = Some(variables);
+                if let Some(auth) = auth {
+                    project_config_editor.saved_auth = auth;
+                }
                 cx.notify();
             })?;
             Ok(())
@@ -439,7 +447,7 @@ mod tests {
             .unwrap();
 
         project_config_editor.read_with(cx, |project_config_editor, cx| {
-            let ProjectConfigEditorState::Ready(rows) = &project_config_editor.state else {
+            let ProjectConfigEditorState::Ready { rows, .. } = &project_config_editor.state else {
                 panic!("expected project config editor to be ready");
             };
 

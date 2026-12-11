@@ -9,13 +9,14 @@ use fs::{Fs, RemoveOptions, TempFs};
 use path::{PathStyle, RelPath, rel_path};
 use project::{
     Project, ProjectConfigBuffer, ProjectEvent, ProjectItem, ProjectPath, RequestBuffer,
-    RequestBufferEvent,
+    RequestBufferEvent, project_config_store::RequestAuthScope,
 };
 use util_macros::path;
 use worktree::{
     ConfigFile, ConfigFileMeta, ConfigFileState, EnvironmentColor, EnvironmentFile,
-    EnvironmentSection, FolderFile, ProjectFile, RequestFile, RequestFileHttp, RequestFileMeta,
-    RequestFileState, RequestSection, SCHEMA_VERSION, Variable, Worktree, WorktreeModelHandle,
+    EnvironmentSection, FolderFile, ProjectFile, RequestAuth, RequestFile, RequestFileHttp,
+    RequestFileMeta, RequestFileState, RequestSection, SCHEMA_VERSION, Variable, Worktree,
+    WorktreeModelHandle,
 };
 
 #[gpui::test]
@@ -130,6 +131,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -182,6 +184,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "1".to_string(),
@@ -298,6 +301,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -390,6 +394,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -677,6 +682,114 @@ async fn test_request_variables(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let temp_fs = TempFs::new(cx.executor());
+    temp_fs.insert_tree(
+        path!("project"),
+        json!({
+            ".zaku": {
+                "project.toml": indoc! {r#"
+                    [meta]
+                    version = 1
+
+                    [request]
+                    auth = { type = "bearer", token = "{{token}}" }
+                "#},
+            },
+            "foo": {
+                ".zaku": {
+                    "folder.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                    "#},
+                },
+                "bar": {
+                    ".zaku": {
+                        "folder.toml": indoc! {r#"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            auth = { type = "none" }
+                        "#},
+                    },
+                    "req3.toml": "",
+                },
+                "baz": {
+                    "req4.toml": "",
+                },
+                "req2.toml": "",
+            },
+            "req1.toml": "",
+        }),
+    );
+
+    let project_path = temp_fs.path().join(path!("project"));
+    let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+    let root_worktree = project.update(cx, |project, cx| project.root_worktree(cx).unwrap());
+    let worktree_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
+    cx.run_until_parked();
+
+    project.read_with(cx, |project, cx| {
+        let project_config_store = project.project_config_store().read(cx);
+        assert_eq!(
+            project_config_store.inherited_auth_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("req1.toml")),
+            }),
+            Some((
+                RequestAuthScope::Project,
+                &RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: None,
+                }
+            ))
+        );
+        assert_eq!(
+            project_config_store.inherited_auth_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/req2.toml")),
+            }),
+            Some((
+                RequestAuthScope::Folder(rel_path("foo").into()),
+                &RequestAuth::Basic {
+                    username: "{{username}}".to_string(),
+                    password: "{{password}}".to_string(),
+                }
+            ))
+        );
+        assert_eq!(
+            project_config_store.inherited_auth_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/bar/req3.toml")),
+            }),
+            Some((
+                RequestAuthScope::Folder(rel_path("foo/bar").into()),
+                &RequestAuth::None
+            ))
+        );
+        assert_eq!(
+            project_config_store.inherited_auth_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/baz/req4.toml")),
+            }),
+            Some((
+                RequestAuthScope::Folder(rel_path("foo").into()),
+                &RequestAuth::Basic {
+                    username: "{{username}}".to_string(),
+                    password: "{{password}}".to_string(),
+                }
+            ))
+        );
+    });
+}
+
+#[gpui::test]
 async fn test_open_buffer_at_uses_hidden_worktree_for_external_file(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
 
@@ -935,6 +1048,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -985,6 +1099,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "http://localhost:4321".to_string(),
@@ -1057,6 +1172,7 @@ async fn test_find_or_create_worktree_does_not_miss_initial_scan(cx: &mut TestAp
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -1256,6 +1372,7 @@ async fn test_edit_request_buffer_while_it_reloads(cx: &mut TestAppContext) {
             method: "GET".to_string(),
             url: "https://api.zaku.dev/users/2".to_string(),
             params: vec![],
+            auth: None,
             headers: vec![],
             body: None,
         },
@@ -1320,6 +1437,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     method: "GET".to_string(),
                     url: "https://api.zaku.dev/users/2".to_string(),
                     params: vec![],
+                    auth: None,
                     headers: vec![],
                     body: None,
                 },
@@ -1340,6 +1458,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     method: "GET".to_string(),
                     url: "https://api.zaku.dev/users/3".to_string(),
                     params: vec![],
+                    auth: None,
                     headers: vec![],
                     body: None,
                 },

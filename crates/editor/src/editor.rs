@@ -1434,7 +1434,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
         if self.masked == masked {
             return;
         }

@@ -1,6 +1,7 @@
 mod items;
 mod persistence;
 
+use base64::Engine as _;
 use futures::{FutureExt, io::AsyncReadExt};
 use gpui::{
     Anchor, AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
@@ -13,8 +14,9 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use strum::IntoEnumIterator;
 
-use editor::{Editor, EditorEvent, VariableProvider, VariableProviderDelegate};
+use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
 use http_client::{
     AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, Url, http,
 };
@@ -23,10 +25,10 @@ use language::{Buffer, PLAIN_TEXT};
 use multi_buffer::MultiBuffer;
 use path::PathStyle;
 use project::{
-    Project, ProjectPath, RequestBuffer, RequestBufferEvent, RequestFile, RequestFileBody,
-    RequestFileBodyType, RequestFileFormField, RequestFileHeader, RequestFileHttp, RequestFileMeta,
-    RequestFileParam, RequestFileState, Variable,
-    project_config_store::{ProjectConfigStoreEvent, VariableScope},
+    Project, ProjectPath, RequestAuth, RequestAuthType, RequestBuffer, RequestBufferEvent,
+    RequestFile, RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader,
+    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, Variable,
+    project_config_store::{ProjectConfigStoreEvent, RequestAuthScope, VariableScope},
 };
 use response_panel::{
     Response, ResponseCookie, ResponseHeader, ResponsePanel, ResponsePanelTab, ResponseState,
@@ -35,9 +37,9 @@ use response_panel::{
 use theme::{ActiveTheme, GlobalTheme};
 use ui::{
     Button, ButtonCommon, ButtonSize, ButtonVariant, Clickable, Color, ContextMenu, DropdownMenu,
-    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconPosition,
-    IconSize, Indicator, LineHeightStyle, ScrollAxes, Scrollbars, StyledTypography, Text,
-    TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconButtonShape,
+    IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars,
+    StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
 
@@ -268,6 +270,7 @@ enum RequestEditorState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestEditorTab {
     Parameters,
+    Authorization,
     Headers,
     Body,
 }
@@ -289,6 +292,9 @@ struct RequestHttp {
     method: Method,
     url: Entity<InputField>,
     params: Vec<KeyValueRow>,
+    auth_type: Option<RequestAuthType>,
+    basic_auth: BasicAuth,
+    bearer_auth: BearerAuth,
     headers: Vec<KeyValueRow>,
     body_type: Option<RequestBodyType>,
     body: Option<RequestBody>,
@@ -304,6 +310,29 @@ impl RequestHttp {
             .downcast_ref::<Entity<Editor>>()
             .expect("url input should be backed by an editor")
             .clone()
+    }
+
+    fn auth(&self, cx: &App) -> Option<RequestAuth> {
+        self.auth_type.map(|auth_type| match auth_type {
+            RequestAuthType::None => RequestAuth::None,
+            RequestAuthType::Basic => RequestAuth::Basic {
+                username: self.basic_auth.username.read(cx).text(cx),
+                password: self.basic_auth.password.read(cx).text(cx),
+            },
+            RequestAuthType::Bearer => RequestAuth::bearer(
+                self.bearer_auth.token.read(cx).text(cx),
+                self.bearer_auth.prefix.read(cx).text(cx),
+            ),
+        })
+    }
+
+    fn auth_editors(&self) -> [Entity<Editor>; 4] {
+        [
+            self.basic_auth.username.clone(),
+            self.basic_auth.password.clone(),
+            self.bearer_auth.token.clone(),
+            self.bearer_auth.prefix.clone(),
+        ]
     }
 }
 
@@ -342,6 +371,66 @@ impl Request {
             row.set_disabled(param.disabled, cx);
             params.push(row);
         }
+        let auth_type = request_file.http.auth.as_ref().map(RequestAuth::auth_type);
+        let (username, password) = match &request_file.http.auth {
+            Some(RequestAuth::Basic { username, password }) => {
+                (username.as_str(), password.as_str())
+            }
+            Some(RequestAuth::None | RequestAuth::Bearer { .. }) | None => ("", ""),
+        };
+        let (token, prefix) = match &request_file.http.auth {
+            Some(RequestAuth::Bearer { token, prefix }) => (
+                token.as_str(),
+                prefix
+                    .as_deref()
+                    .unwrap_or(RequestAuth::DEFAULT_BEARER_PREFIX),
+            ),
+            Some(RequestAuth::None | RequestAuth::Basic { .. }) | None => {
+                ("", RequestAuth::DEFAULT_BEARER_PREFIX)
+            }
+        };
+        let basic_auth = BasicAuth {
+            username: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(username),
+                false,
+                variable_provider,
+                window,
+                cx,
+            ),
+            password: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(password),
+                true,
+                variable_provider,
+                window,
+                cx,
+            ),
+            password_masked: true,
+        };
+        let bearer_auth = BearerAuth {
+            token: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(token),
+                true,
+                variable_provider,
+                window,
+                cx,
+            ),
+            token_masked: true,
+            prefix: self::new_input(
+                EditorMode::SingleLine,
+                None,
+                Some(prefix),
+                false,
+                variable_provider,
+                window,
+                cx,
+            ),
+        };
         let mut headers = Vec::new();
         for header in &request_file.http.headers {
             let mut row = self::new_kv_row(
@@ -397,6 +486,9 @@ impl Request {
             method,
             url,
             params,
+            auth_type,
+            basic_auth,
+            bearer_auth,
             headers,
             body_type,
             body,
@@ -423,6 +515,7 @@ impl Request {
                     .chain(&self.http.form_url_encoded)
                     .flat_map(|row| [row.key.clone(), row.value.clone()]),
             )
+            .chain(self.http.auth_editors())
             .chain(self.http.body.iter().map(RequestBody::editor))
             .collect()
     }
@@ -448,6 +541,7 @@ impl RequestSnapshot {
                         disabled: param.disabled,
                     })
                     .collect(),
+                auth: request.http.auth(cx),
                 headers: request
                     .http
                     .headers
@@ -610,6 +704,43 @@ impl RequestKvKind {
     }
 }
 
+struct BasicAuth {
+    username: Entity<Editor>,
+    password: Entity<Editor>,
+    password_masked: bool,
+}
+
+struct BearerAuth {
+    token: Entity<Editor>,
+    token_masked: bool,
+    prefix: Entity<Editor>,
+}
+
+fn new_input(
+    mode: EditorMode,
+    placeholder: Option<&str>,
+    text: Option<&str>,
+    masked: bool,
+    variable_provider: &Rc<VariableProvider<RequestEditorVariableDelegate>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Editor> {
+    cx.new(|cx| {
+        let buffer = Editor::empty_buffer(cx);
+        let mut editor = Editor::new(mode, buffer, window, cx);
+        if let Some(placeholder) = placeholder {
+            editor.set_placeholder_text(placeholder, cx);
+        }
+        editor.set_masked(masked, cx);
+        editor.set_completion_provider(Some(variable_provider.clone()));
+        editor.set_semantics_provider(Some(variable_provider.clone()));
+        if let Some(text) = text {
+            editor.set_text(text, window, cx);
+        }
+        editor
+    })
+}
+
 struct KeyValueRow {
     key: Entity<Editor>,
     value: Entity<Editor>,
@@ -641,31 +772,31 @@ fn new_kv_row(
     window: &mut Window,
     cx: &mut App,
 ) -> KeyValueRow {
-    let key = cx.new(|cx| {
-        let mut editor = Editor::single_line(window, cx);
-        editor.set_placeholder_text("Key", cx);
-        editor.set_completion_provider(Some(variable_provider.clone()));
-        editor.set_semantics_provider(Some(variable_provider.clone()));
-        if let Some(key) = key {
-            editor.set_text(key, window, cx);
-        }
-        editor
-    });
-    let value = cx.new(|cx| {
-        let mut editor = match kind {
-            RequestKvKind::Param | RequestKvKind::FormUrlEncoded => {
-                Editor::auto_height(1, Some(4), window, cx)
-            }
-            RequestKvKind::Header => Editor::single_line(window, cx),
-        };
-        editor.set_placeholder_text("Value", cx);
-        editor.set_completion_provider(Some(variable_provider.clone()));
-        editor.set_semantics_provider(Some(variable_provider.clone()));
-        if let Some(value) = value {
-            editor.set_text(value, window, cx);
-        }
-        editor
-    });
+    let key = self::new_input(
+        EditorMode::SingleLine,
+        Some("Key"),
+        key,
+        false,
+        variable_provider,
+        window,
+        cx,
+    );
+    let editor_mode = match kind {
+        RequestKvKind::Param | RequestKvKind::FormUrlEncoded => EditorMode::AutoHeight {
+            min_lines: 1,
+            max_lines: Some(4),
+        },
+        RequestKvKind::Header => EditorMode::SingleLine,
+    };
+    let value = self::new_input(
+        editor_mode,
+        Some("Value"),
+        value,
+        false,
+        variable_provider,
+        window,
+        cx,
+    );
     KeyValueRow {
         key,
         value,
@@ -848,6 +979,7 @@ impl RequestEditor {
                 | ProjectConfigStoreEvent::ConfigFilesLoaded
                 | ProjectConfigStoreEvent::ActiveEnvironmentChanged => {
                     request_editor.update_variable_highlights(cx);
+                    cx.notify();
                 }
             },
         );
@@ -993,6 +1125,9 @@ impl RequestEditor {
         {
             subscriptions.push(Self::subscribe_to_editor(&row.key, window, cx));
             subscriptions.push(Self::subscribe_to_editor(&row.value, window, cx));
+        }
+        for editor in request.http.auth_editors() {
+            subscriptions.push(Self::subscribe_to_editor(&editor, window, cx));
         }
         subscriptions
     }
@@ -1181,6 +1316,37 @@ impl RequestEditor {
         cx.notify();
     }
 
+    fn toggle_auth_masked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let RequestEditorState::Ready(request) = &mut self.request else {
+            return;
+        };
+        let (editor, masked) = match request.http.auth_type {
+            Some(RequestAuthType::Basic) => (
+                &request.http.basic_auth.password,
+                &mut request.http.basic_auth.password_masked,
+            ),
+            Some(RequestAuthType::Bearer) => (
+                &request.http.bearer_auth.token,
+                &mut request.http.bearer_auth.token_masked,
+            ),
+            Some(RequestAuthType::None) | None => return,
+        };
+        *masked = !*masked;
+        let masked = *masked;
+        editor.update(cx, |editor, cx| editor.set_masked(masked, cx));
+        window.focus(&editor.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    fn set_auth_type(&mut self, auth_type: Option<RequestAuthType>, cx: &mut Context<Self>) {
+        if let RequestEditorState::Ready(request) = &mut self.request
+            && request.http.auth_type != auth_type
+        {
+            request.http.auth_type = auth_type;
+            self.mark_edited(cx);
+        }
+    }
+
     fn set_body_type(
         &mut self,
         body_type: Option<RequestBodyType>,
@@ -1297,6 +1463,41 @@ impl RequestEditor {
                 Some((name, value))
             })
             .collect::<Vec<_>>();
+        let request_auth = match request.http.auth_type {
+            Some(_) => request.http.auth(cx),
+            None => self.project_path(cx).and_then(|request_path| {
+                self.project
+                    .read(cx)
+                    .project_config_store()
+                    .read(cx)
+                    .inherited_auth_for_path(&request_path)
+                    .map(|(_, auth)| auth.clone())
+            }),
+        };
+        let authorization = match request_auth {
+            Some(RequestAuth::Basic { username, password }) => {
+                let username = project::substitute_variables_in_str(&username, &variables);
+                let password = project::substitute_variables_in_str(&password, &variables);
+                let credentials = base64::engine::general_purpose::STANDARD
+                    .encode(format!("{username}:{password}"));
+                Some(format!("Basic {credentials}"))
+            }
+            Some(RequestAuth::Bearer { token, prefix }) => {
+                let token = project::substitute_variables_in_str(&token, &variables)
+                    .trim()
+                    .to_string();
+                let prefix = project::substitute_variables_in_str(
+                    prefix
+                        .as_deref()
+                        .unwrap_or(RequestAuth::DEFAULT_BEARER_PREFIX),
+                    &variables,
+                )
+                .trim()
+                .to_string();
+                Some(format!("{prefix} {token}").trim().to_string())
+            }
+            Some(RequestAuth::None) | None => None,
+        };
         let mut request_headers = Vec::new();
         let mut content_type = None;
         for header in &request.http.headers {
@@ -1308,7 +1509,9 @@ impl RequestEditor {
                 project::substitute_variables_in_str(&header.key.read(cx).text(cx), &variables)
                     .trim()
                     .to_string();
-            if name.is_empty() {
+            if name.is_empty()
+                || (authorization.is_some() && name.eq_ignore_ascii_case("authorization"))
+            {
                 continue;
             }
 
@@ -1319,6 +1522,9 @@ impl RequestEditor {
             } else {
                 request_headers.push((name, value));
             }
+        }
+        if let Some(authorization) = authorization {
+            request_headers.push(("Authorization".to_string(), authorization));
         }
         let request_body = match request.http.body_type {
             Some(
@@ -1721,20 +1927,47 @@ impl RequestEditor {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_tab = self.active_tab;
+        let auth_type_dropdown = (active_tab == RequestEditorTab::Authorization).then(|| {
+            let auth_type = request.http.auth_type;
+            let label = auth_type.map_or("Inherit", |auth_type| auth_type.display_name());
+            let request_editor = cx.weak_entity();
+
+            let context_menu = ContextMenu::build(window, cx, |mut menu, _, _| {
+                for type_option in iter::chain([None], RequestAuthType::iter().map(Some)) {
+                    let request_editor = request_editor.clone();
+                    let display_name =
+                        type_option.map_or("Inherit", |auth_type| auth_type.display_name());
+                    menu = menu.toggleable_entry(
+                        display_name,
+                        type_option == auth_type,
+                        IconPosition::End,
+                        None,
+                        move |_, cx| {
+                            if let Err(error) = request_editor.update(cx, |request_editor, cx| {
+                                request_editor.set_auth_type(type_option, cx);
+                            }) {
+                                log::debug!("Failed to update request auth type: {error:?}");
+                            }
+                        },
+                    );
+                }
+                menu
+            });
+
+            DropdownMenu::new("auth-type", label, context_menu)
+                .variant(DropdownVariant::OutlinedGhost)
+                .trigger_text_size(TextSize::Small)
+                .trigger_icon(IconAsset::CaretDown)
+                .anchor(Anchor::TopRight)
+                .offset(gpui::point(gpui::px(0.0), gpui::px(0.5)))
+        });
         let body_type_dropdown = (active_tab == RequestEditorTab::Body).then(|| {
             let body_type = request.http.body_type;
             let label = body_type.map_or("None", |body_type| body_type.display_name());
             let request_editor = cx.weak_entity();
 
             let context_menu = ContextMenu::build(window, cx, |mut menu, _, _| {
-                for type_option in [
-                    None,
-                    Some(RequestBodyType::Text),
-                    Some(RequestBodyType::Json),
-                    Some(RequestBodyType::Html),
-                    Some(RequestBodyType::Xml),
-                    Some(RequestBodyType::FormUrlEncoded),
-                ] {
+                for type_option in iter::chain([None], RequestBodyType::iter().map(Some)) {
                     let request_editor = request_editor.clone();
                     let display_name =
                         type_option.map_or("None", |body_type| body_type.display_name());
@@ -1778,6 +2011,10 @@ impl RequestEditor {
                 .body
                 .as_ref()
                 .is_some_and(|body| !body.is_empty(cx));
+        let has_auth = matches!(
+            request.http.auth_type,
+            Some(RequestAuthType::Basic | RequestAuthType::Bearer)
+        );
 
         let render_tab =
             |id: ElementId, active: bool, title: SharedString, tab: RequestEditorTab| {
@@ -1795,7 +2032,7 @@ impl RequestEditor {
                     {
                         request.http.form_url_encoded.as_slice()
                     }
-                    RequestEditorTab::Body => &[],
+                    RequestEditorTab::Authorization | RequestEditorTab::Body => &[],
                 };
                 let count = rows
                     .iter()
@@ -1865,7 +2102,8 @@ impl RequestEditor {
                                 )
                             })
                             .when(
-                                tab == RequestEditorTab::Body && has_raw_body_content,
+                                (tab == RequestEditorTab::Authorization && has_auth)
+                                    || (tab == RequestEditorTab::Body && has_raw_body_content),
                                 |this| {
                                     this.child(
                                         Indicator::dot()
@@ -1896,6 +2134,12 @@ impl RequestEditor {
                 RequestEditorTab::Parameters,
             ))
             .child(render_tab(
+                ElementId::Name("authorization-tab".into()),
+                active_tab == RequestEditorTab::Authorization,
+                "Authorization".into(),
+                RequestEditorTab::Authorization,
+            ))
+            .child(render_tab(
                 ElementId::Name("headers-tab".into()),
                 active_tab == RequestEditorTab::Headers,
                 "Headers".into(),
@@ -1907,10 +2151,13 @@ impl RequestEditor {
                 "Body".into(),
                 RequestEditorTab::Body,
             ))
-            .when_some(body_type_dropdown, |this, body_type_dropdown| {
-                this.child(gpui::div().flex_1().min_w_0())
-                    .child(gpui::div().flex_none().child(body_type_dropdown))
-            })
+            .when_some(
+                auth_type_dropdown.or(body_type_dropdown),
+                |this, type_dropdown| {
+                    this.child(gpui::div().flex_1().min_w_0())
+                        .child(gpui::div().flex_none().child(type_dropdown))
+                },
+            )
             .into_any_element()
     }
 
@@ -1924,6 +2171,7 @@ impl RequestEditor {
             RequestEditorTab::Parameters => {
                 self.render_kv_section(&request.http.params, RequestKvKind::Param, window, cx)
             }
+            RequestEditorTab::Authorization => self.render_auth(request, cx),
             RequestEditorTab::Headers => {
                 self.render_kv_section(&request.http.headers, RequestKvKind::Header, window, cx)
             }
@@ -2078,6 +2326,144 @@ impl RequestEditor {
                 window,
                 cx,
             )
+            .into_any_element()
+    }
+
+    fn render_auth(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
+        let fields = match request.http.auth_type {
+            Some(RequestAuthType::Basic) => Some([
+                ("Username", &request.http.basic_auth.username, None),
+                (
+                    "Password",
+                    &request.http.basic_auth.password,
+                    Some(("password-mask", request.http.basic_auth.password_masked)),
+                ),
+            ]),
+            Some(RequestAuthType::Bearer) => Some([
+                (
+                    "Token",
+                    &request.http.bearer_auth.token,
+                    Some(("token-mask", request.http.bearer_auth.token_masked)),
+                ),
+                ("Prefix", &request.http.bearer_auth.prefix, None),
+            ]),
+            Some(RequestAuthType::None) | None => None,
+        };
+        let auth = if let Some(fields) = fields {
+            gpui::div()
+                .key_context("RequestForm")
+                .flex()
+                .flex_col()
+                .w_full()
+                .px_3()
+                .py_3()
+                .gap_3()
+                .children(
+                    fields
+                        .into_iter()
+                        .map(|(label, editor, mask)| {
+                            let input = self::input_box(editor, false, cx).when_some(
+                                mask,
+                                |this, (id, masked)| {
+                                    let (icon, tooltip) = if masked {
+                                        (IconAsset::Eye, "Show")
+                                    } else {
+                                        (IconAsset::EyeOff, "Hide")
+                                    };
+                                    this.items_center().child(
+                                        IconButton::new(id, icon)
+                                            .shape(IconButtonShape::Square)
+                                            .icon_color(Color::Muted)
+                                            .size(ButtonSize::None)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text(tooltip))
+                                            .on_click(cx.listener(
+                                                |request_editor, _, window, cx| {
+                                                    request_editor.toggle_auth_masked(window, cx);
+                                                },
+                                            )),
+                                    )
+                                },
+                            );
+                            gpui::div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(Text::new(label).size(TextSize::Small).color(Color::Default))
+                                .child(gpui::div().flex().child(input))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+        } else {
+            let (message, source) = if request.http.auth_type.is_some() {
+                ("No authorization".to_string(), None)
+            } else {
+                let inherited_auth = self.project_path(cx).and_then(|request_path| {
+                    self.project
+                        .read(cx)
+                        .project_config_store()
+                        .read(cx)
+                        .inherited_auth_for_path(&request_path)
+                        .map(|(scope, auth)| (scope, auth.auth_type()))
+                });
+                match inherited_auth {
+                    Some((scope, auth_type)) => {
+                        let message = match auth_type {
+                            RequestAuthType::None => "No authorization inherited from".to_string(),
+                            RequestAuthType::Basic | RequestAuthType::Bearer => {
+                                format!("{} inherited from", auth_type.display_name())
+                            }
+                        };
+                        let source = match scope {
+                            RequestAuthScope::Project => ("project".to_string(), None),
+                            RequestAuthScope::Folder(folder) => (
+                                folder.display(self.path_style(cx)).to_string(),
+                                Some(folder.as_unix_str().to_string()),
+                            ),
+                        };
+                        (message, Some(source))
+                    }
+                    None => ("No authorization inherited".to_string(), None),
+                }
+            };
+
+            gpui::div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .child(Text::new(message).size(TextSize::Small).color(Color::Muted))
+                .when_some(source, |this, (source, folder)| {
+                    this.child(
+                        Link::new(source)
+                            .text_size(TextSize::Small)
+                            .color(Color::Muted)
+                            .on_click(move |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(
+                                        actions::project_config_editor::OpenAuthorizationSettings {
+                                            folder: folder.clone(),
+                                        },
+                                    ),
+                                    cx,
+                                );
+                            }),
+                    )
+                })
+        };
+        let theme_colors = cx.theme().colors();
+
+        gpui::div()
+            .id("authorization")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .bg(theme_colors.panel_background)
+            .child(auth)
             .into_any_element()
     }
 
@@ -2593,6 +2979,280 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(rx.try_recv().unwrap(), Some(()));
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_auth(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            assert_eq!(request.headers().get_all("Authorization").iter().count(), 1);
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                tx.unbounded_send(headers).unwrap();
+
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .body(AsyncBody::empty())
+                    .unwrap())
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                ".zaku": {
+                    "project.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        variables = [
+                          { name = "username", value = "test-user" },
+                          { name = "password", value = "test-password" },
+                          { name = "token", value = "test-token" }
+                        ]
+                    "#},
+                },
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                        headers = [
+                          { name = "Content-Type", value = "application/json" },
+                          { name = "authorization", value = "Bearer {{token}}" }
+                        ]
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        auth = { type = "bearer", token = "{{token}} ", prefix = "Bot " }
+                    "#},
+                    "req3.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        auth = { type = "bearer", token = "{{token}}", prefix = "" }
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        cx.run_until_parked();
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Content-Type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ=")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bot test-token")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req3.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("test-token")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_inherited_auth(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                tx.unbounded_send(headers).unwrap();
+
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .body(AsyncBody::empty())
+                    .unwrap())
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                ".zaku": {
+                    "project.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        variables = [{ name = "token", value = "test-token" }]
+                    "#},
+                },
+                "foo": {
+                    ".zaku": {
+                        "folder.toml": indoc! {r#"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            auth = { type = "bearer", token = "{{token}}" }
+                        "#},
+                    },
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        cx.run_until_parked();
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer test-token")
+        );
+
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-auth-type").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-None").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let headers = rx.try_recv().unwrap();
+        assert_eq!(headers.get("Authorization"), None);
     }
 
     #[gpui::test]
@@ -3645,6 +4305,25 @@ mod tests {
             });
         });
 
+        let tab_bounds = cx.debug_bounds("TAB-authorization-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-auth-type").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-Bearer Token").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+        request_editor.update_in(cx, |editor, window, cx| {
+            let RequestEditorState::Ready(request) = &mut editor.request else {
+                panic!("expected request editor to be ready");
+            };
+            request.http.bearer_auth.token.update(cx, |editor, cx| {
+                editor.set_text("{{token}}", window, cx);
+            });
+        });
+
         workspace
             .update_in(cx, |workspace, window, cx| {
                 workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
@@ -3673,6 +4352,7 @@ mod tests {
               { name = "debug", value = "1", disabled = true },
               { name = "test", value = "1" }
             ]
+            auth = { type = "bearer", token = "{{token}}" }
             headers = [
               { name = "Content-Type", value = "application/x-www-form-urlencoded", disabled = true },
               { name = "X-Debug", value = "1", disabled = true }
@@ -3716,6 +4396,10 @@ mod tests {
                         disabled: false,
                     },
                 ],
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: None,
+                }),
                 headers: vec![
                     RequestFileHeader {
                         name: "Content-Type".to_string(),

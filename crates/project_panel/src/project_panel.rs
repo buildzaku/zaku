@@ -944,8 +944,8 @@ impl ProjectPanel {
                 )
                 .when(is_dir && !is_root, |menu| {
                     menu.separator().action(
-                        "Folder Variables",
-                        Box::new(actions::project_panel::OpenFolderVariables),
+                        "Folder Settings",
+                        Box::new(actions::project_panel::OpenFolderSettings),
                     )
                 })
                 .separator()
@@ -1486,9 +1486,9 @@ impl ProjectPanel {
         }
     }
 
-    fn open_folder_variables(
+    fn open_folder_settings(
         &mut self,
-        _: &actions::project_panel::OpenFolderVariables,
+        _: &actions::project_panel::OpenFolderSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2841,7 +2841,7 @@ impl Render for ProjectPanel {
             .on_action(cx.listener(Self::copy_path))
             .on_action(cx.listener(Self::copy_relative_path))
             .on_action(cx.listener(Self::reveal_in_file_manager))
-            .on_action(cx.listener(Self::open_folder_variables))
+            .on_action(cx.listener(Self::open_folder_settings))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::open))
@@ -3869,7 +3869,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_open_folder_variables(cx: &mut TestAppContext) {
+    async fn test_open_folder_settings(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
 
         let temp_fs = TempFs::new(cx.executor());
@@ -3910,7 +3910,7 @@ mod tests {
 
         select_path(&panel, "project/foo", cx);
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_folder_variables(&actions::project_panel::OpenFolderVariables, window, cx);
+            panel.open_folder_settings(&actions::project_panel::OpenFolderSettings, window, cx);
         });
         pane.condition::<PaneEvent>(cx, |pane, cx| {
             pane.active_item()
@@ -3921,7 +3921,7 @@ mod tests {
         })
         .await;
 
-        let folder_variables_editor = workspace.update_in(cx, |workspace, _, cx| {
+        let folder_settings_editor = workspace.update_in(cx, |workspace, _, cx| {
             workspace.active_item_as::<ProjectConfigEditor>(cx).unwrap()
         });
         assert!(
@@ -3935,28 +3935,28 @@ mod tests {
         toggle_expand_dir(&panel, "project/foo", cx);
         select_path(&panel, "project/foo/req1.toml", cx);
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_folder_variables(&actions::project_panel::OpenFolderVariables, window, cx);
+            panel.open_folder_settings(&actions::project_panel::OpenFolderSettings, window, cx);
         });
         cx.run_until_parked();
 
         workspace.update_in(cx, |workspace, _, cx| {
             assert_eq!(
                 workspace.active_item_as::<ProjectConfigEditor>(cx),
-                Some(folder_variables_editor.clone())
+                Some(folder_settings_editor.clone())
             );
         });
         assert_eq!(pane.read_with(cx, |pane, _| pane.items_len()), 1);
 
         select_path(&panel, "project/req2.toml", cx);
         panel.update_in(cx, |panel, window, cx| {
-            panel.open_folder_variables(&actions::project_panel::OpenFolderVariables, window, cx);
+            panel.open_folder_settings(&actions::project_panel::OpenFolderSettings, window, cx);
         });
         cx.run_until_parked();
 
         workspace.update_in(cx, |workspace, _, cx| {
             assert_eq!(
                 workspace.active_item_as::<ProjectConfigEditor>(cx),
-                Some(folder_variables_editor)
+                Some(folder_settings_editor)
             );
         });
         assert_eq!(pane.read_with(cx, |pane, _| pane.items_len()), 1);

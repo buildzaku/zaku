@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use strum::EnumIter;
 
 use path::RelPath;
 
@@ -35,6 +36,8 @@ pub struct RequestFileHttp {
     pub url: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<RequestFileParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<RequestAuth>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<RequestFileHeader>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,6 +50,7 @@ impl Default for RequestFileHttp {
             method: "GET".to_string(),
             url: String::new(),
             params: Vec::new(),
+            auth: None,
             headers: Vec::new(),
             body: None,
         }
@@ -115,7 +119,7 @@ pub struct RequestFileFormField {
     pub disabled: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumIter)]
 #[serde(rename_all = "lowercase")]
 pub enum RequestFileBodyType {
     Text,
@@ -134,6 +138,61 @@ impl RequestFileBodyType {
             Self::Html => "HTML",
             Self::Xml => "XML",
             Self::FormUrlEncoded => "URL Encoded",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum RequestAuth {
+    None,
+    Basic {
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+    },
+    Bearer {
+        #[serde(default)]
+        token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<String>,
+    },
+}
+
+impl RequestAuth {
+    pub const DEFAULT_BEARER_PREFIX: &str = "Bearer";
+
+    pub fn bearer(token: String, prefix: String) -> Self {
+        Self::Bearer {
+            token,
+            prefix: (prefix != Self::DEFAULT_BEARER_PREFIX).then_some(prefix),
+        }
+    }
+
+    pub fn auth_type(&self) -> RequestAuthType {
+        match self {
+            Self::None => RequestAuthType::None,
+            Self::Basic { .. } => RequestAuthType::Basic,
+            Self::Bearer { .. } => RequestAuthType::Bearer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, EnumIter)]
+#[serde(rename_all = "lowercase")]
+pub enum RequestAuthType {
+    None,
+    Basic,
+    Bearer,
+}
+
+impl RequestAuthType {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Basic => "Basic Auth",
+            Self::Bearer => "Bearer Token",
         }
     }
 }
@@ -223,6 +282,7 @@ mod tests {
                             disabled: false,
                         },
                     ],
+                    auth: None,
                     headers: vec![
                         RequestFileHeader {
                             name: "Content-Type".to_string(),
@@ -273,6 +333,7 @@ mod tests {
                         disabled: false,
                     },
                 ],
+                auth: None,
                 headers: vec![
                     RequestFileHeader {
                         name: "Content-Type".to_string(),
@@ -338,6 +399,7 @@ mod tests {
                 method: "POST".to_string(),
                 url: "https://api.zaku.dev/form-urlencoded".to_string(),
                 params: Vec::new(),
+                auth: None,
                 headers: Vec::new(),
                 body: Some(RequestFileBody::FormUrlEncoded {
                     data: vec![
@@ -442,6 +504,7 @@ mod tests {
                 method: "POST".to_string(),
                 url: "https://api.zaku.dev/form-urlencoded".to_string(),
                 params: Vec::new(),
+                auth: None,
                 headers: Vec::new(),
                 body: Some(RequestFileBody::FormUrlEncoded { data: Vec::new() }),
             },
@@ -456,6 +519,176 @@ mod tests {
             method = "POST"
             url = "https://api.zaku.dev/form-urlencoded"
             body = { type = "form-urlencoded" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+    }
+
+    #[gpui::test]
+    async fn test_request_auth_round_trip() {
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Basic {
+                    username: "{{username}}".to_string(),
+                    password: "{{password}}".to_string(),
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: None,
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "bearer", token = "{{token}}" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: Some("Bot".to_string()),
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "bearer", token = "{{token}}", prefix = "Bot" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::Bearer {
+                    token: "{{token}}".to_string(),
+                    prefix: Some(String::new()),
+                }),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "bearer", token = "{{token}}", prefix = "" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: Some(RequestAuth::None),
+                headers: Vec::new(),
+                body: None,
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            auth = { type = "none" }
         "#};
 
         assert_eq!(serialized, expected);

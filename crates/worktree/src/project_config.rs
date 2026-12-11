@@ -11,8 +11,9 @@ use std::{
 use strum::EnumIter;
 
 use path::RelPath;
+use util::debug_panic;
 
-use crate::SCHEMA_VERSION;
+use crate::{RequestAuth, SCHEMA_VERSION};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigFileKind {
@@ -112,6 +113,22 @@ impl ConfigFile {
             Self::Folder(folder_file) => folder_file.request.variables = variables,
         }
     }
+
+    pub fn auth(&self) -> Option<&RequestAuth> {
+        match self {
+            Self::Project(project_file) => project_file.request.auth.as_ref(),
+            Self::Environment(_) => None,
+            Self::Folder(folder_file) => folder_file.request.auth.as_ref(),
+        }
+    }
+
+    pub fn set_auth(&mut self, auth: Option<RequestAuth>) {
+        match self {
+            Self::Project(project_file) => project_file.request.auth = auth,
+            Self::Environment(_) => debug_panic!("environment files have no auth"),
+            Self::Folder(folder_file) => folder_file.request.auth = auth,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +167,8 @@ impl Default for ConfigFileMeta {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestSection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<RequestAuth>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<Variable>,
 }
@@ -307,6 +326,7 @@ mod tests {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -341,6 +361,7 @@ mod tests {
                     version: SCHEMA_VERSION,
                 },
                 request: RequestSection {
+                    auth: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "1".to_string(),
