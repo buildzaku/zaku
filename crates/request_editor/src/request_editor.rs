@@ -37,9 +37,9 @@ use response_panel::{
 use theme::{ActiveTheme, GlobalTheme};
 use ui::{
     Button, ButtonCommon, ButtonSize, ButtonVariant, Clickable, Color, ContextMenu, DropdownMenu,
-    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconPosition,
-    IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars, StyledTypography, Text,
-    TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconButtonShape,
+    IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars,
+    StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
 
@@ -394,6 +394,7 @@ impl Request {
                 EditorMode::SingleLine,
                 None,
                 Some(username),
+                false,
                 variable_provider,
                 window,
                 cx,
@@ -402,24 +403,29 @@ impl Request {
                 EditorMode::SingleLine,
                 None,
                 Some(password),
+                true,
                 variable_provider,
                 window,
                 cx,
             ),
+            password_masked: true,
         };
         let bearer_auth = BearerAuth {
             token: self::new_input(
                 EditorMode::SingleLine,
                 None,
                 Some(token),
+                true,
                 variable_provider,
                 window,
                 cx,
             ),
+            token_masked: true,
             prefix: self::new_input(
                 EditorMode::SingleLine,
                 None,
                 Some(prefix),
+                false,
                 variable_provider,
                 window,
                 cx,
@@ -701,10 +707,12 @@ impl RequestKvKind {
 struct BasicAuth {
     username: Entity<Editor>,
     password: Entity<Editor>,
+    password_masked: bool,
 }
 
 struct BearerAuth {
     token: Entity<Editor>,
+    token_masked: bool,
     prefix: Entity<Editor>,
 }
 
@@ -712,6 +720,7 @@ fn new_input(
     mode: EditorMode,
     placeholder: Option<&str>,
     text: Option<&str>,
+    masked: bool,
     variable_provider: &Rc<VariableProvider<RequestEditorVariableDelegate>>,
     window: &mut Window,
     cx: &mut App,
@@ -722,6 +731,7 @@ fn new_input(
         if let Some(placeholder) = placeholder {
             editor.set_placeholder_text(placeholder, cx);
         }
+        editor.set_masked(masked, cx);
         editor.set_completion_provider(Some(variable_provider.clone()));
         editor.set_semantics_provider(Some(variable_provider.clone()));
         if let Some(text) = text {
@@ -766,6 +776,7 @@ fn new_kv_row(
         EditorMode::SingleLine,
         Some("Key"),
         key,
+        false,
         variable_provider,
         window,
         cx,
@@ -781,6 +792,7 @@ fn new_kv_row(
         editor_mode,
         Some("Value"),
         value,
+        false,
         variable_provider,
         window,
         cx,
@@ -1301,6 +1313,28 @@ impl RequestEditor {
         if dirty_changed {
             cx.emit(RequestEditorEvent::DirtyChanged);
         }
+        cx.notify();
+    }
+
+    fn toggle_auth_masked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let RequestEditorState::Ready(request) = &mut self.request else {
+            return;
+        };
+        let (editor, masked) = match request.http.auth_type {
+            Some(RequestAuthType::Basic) => (
+                &request.http.basic_auth.password,
+                &mut request.http.basic_auth.password_masked,
+            ),
+            Some(RequestAuthType::Bearer) => (
+                &request.http.bearer_auth.token,
+                &mut request.http.bearer_auth.token_masked,
+            ),
+            Some(RequestAuthType::None) | None => return,
+        };
+        *masked = !*masked;
+        let masked = *masked;
+        editor.update(cx, |editor, cx| editor.set_masked(masked, cx));
+        window.focus(&editor.focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -2298,12 +2332,20 @@ impl RequestEditor {
     fn render_auth(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
         let fields = match request.http.auth_type {
             Some(RequestAuthType::Basic) => Some([
-                ("Username", &request.http.basic_auth.username),
-                ("Password", &request.http.basic_auth.password),
+                ("Username", &request.http.basic_auth.username, None),
+                (
+                    "Password",
+                    &request.http.basic_auth.password,
+                    Some(("password-mask", request.http.basic_auth.password_masked)),
+                ),
             ]),
             Some(RequestAuthType::Bearer) => Some([
-                ("Token", &request.http.bearer_auth.token),
-                ("Prefix", &request.http.bearer_auth.prefix),
+                (
+                    "Token",
+                    &request.http.bearer_auth.token,
+                    Some(("token-mask", request.http.bearer_auth.token_masked)),
+                ),
+                ("Prefix", &request.http.bearer_auth.prefix, None),
             ]),
             Some(RequestAuthType::None) | None => None,
         };
@@ -2319,13 +2361,36 @@ impl RequestEditor {
                 .children(
                     fields
                         .into_iter()
-                        .map(|(label, editor)| {
+                        .map(|(label, editor, mask)| {
+                            let input = self::input_box(editor, false, cx).when_some(
+                                mask,
+                                |this, (id, masked)| {
+                                    let (icon, tooltip) = if masked {
+                                        (IconAsset::Eye, "Show")
+                                    } else {
+                                        (IconAsset::EyeOff, "Hide")
+                                    };
+                                    this.items_center().child(
+                                        IconButton::new(id, icon)
+                                            .shape(IconButtonShape::Square)
+                                            .icon_color(Color::Muted)
+                                            .size(ButtonSize::None)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text(tooltip))
+                                            .on_click(cx.listener(
+                                                |request_editor, _, window, cx| {
+                                                    request_editor.toggle_auth_masked(window, cx);
+                                                },
+                                            )),
+                                    )
+                                },
+                            );
                             gpui::div()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
                                 .child(Text::new(label).size(TextSize::Small).color(Color::Default))
-                                .child(gpui::div().flex().child(self::input_box(editor, false, cx)))
+                                .child(gpui::div().flex().child(input))
                         })
                         .collect::<Vec<_>>(),
                 )

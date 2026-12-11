@@ -21,8 +21,9 @@ use theme::GlobalTheme;
 use ui::{
     ActiveTheme, Button, ButtonCommon, ButtonSize, ButtonVariant, Checkbox, Clickable, Color,
     ContextMenu, DropdownMenu, DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset,
-    IconButton, IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars,
-    StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    IconButton, IconButtonShape, IconPosition, IconSize, Indicator, LineHeightStyle, Link,
+    ScrollAxes, Scrollbars, StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip,
+    TrackLayout, WithScrollbar,
 };
 use util::ResultExt;
 use workspace::Workspace;
@@ -102,10 +103,12 @@ impl VariableRow {
 struct BasicAuth {
     username: Entity<Editor>,
     password: Entity<Editor>,
+    password_masked: bool,
 }
 
 struct BearerAuth {
     token: Entity<Editor>,
+    token_masked: bool,
     prefix: Entity<Editor>,
 }
 
@@ -151,6 +154,7 @@ fn new_input(
     mode: EditorMode,
     placeholder: Option<&str>,
     text: Option<&str>,
+    masked: bool,
     variable_provider: &Rc<VariableProvider<ProjectConfigEditorVariableDelegate>>,
     window: &mut Window,
     cx: &mut App,
@@ -161,6 +165,7 @@ fn new_input(
         if let Some(placeholder) = placeholder {
             editor.set_placeholder_text(placeholder, cx);
         }
+        editor.set_masked(masked, cx);
         editor.set_completion_provider(Some(variable_provider.clone()));
         editor.set_semantics_provider(Some(variable_provider.clone()));
         if let Some(text) = text {
@@ -577,6 +582,7 @@ impl ProjectConfigEditor {
             },
             Some("Value"),
             variable.map(|variable| variable.value.as_str()),
+            false,
             variable_provider,
             window,
             cx,
@@ -636,6 +642,7 @@ impl ProjectConfigEditor {
                 EditorMode::SingleLine,
                 None,
                 Some(username),
+                false,
                 variable_provider,
                 window,
                 cx,
@@ -644,24 +651,29 @@ impl ProjectConfigEditor {
                 EditorMode::SingleLine,
                 None,
                 Some(password),
+                true,
                 variable_provider,
                 window,
                 cx,
             ),
+            password_masked: true,
         };
         let bearer_auth = BearerAuth {
             token: self::new_input(
                 EditorMode::SingleLine,
                 None,
                 Some(token),
+                true,
                 variable_provider,
                 window,
                 cx,
             ),
+            token_masked: true,
             prefix: self::new_input(
                 EditorMode::SingleLine,
                 None,
                 Some(prefix),
+                false,
                 variable_provider,
                 window,
                 cx,
@@ -742,6 +754,32 @@ impl ProjectConfigEditor {
                 editor.highlight_variables(variables.as_deref(), cx);
             });
         }
+    }
+
+    fn toggle_auth_masked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ProjectConfigEditorState::Ready {
+            auth_fields: Some(auth_fields),
+            ..
+        } = &mut self.state
+        else {
+            return;
+        };
+        let (editor, masked) = match auth_fields.auth_type {
+            Some(RequestAuthType::Basic) => (
+                &auth_fields.basic_auth.password,
+                &mut auth_fields.basic_auth.password_masked,
+            ),
+            Some(RequestAuthType::Bearer) => (
+                &auth_fields.bearer_auth.token,
+                &mut auth_fields.bearer_auth.token_masked,
+            ),
+            Some(RequestAuthType::None) | None => return,
+        };
+        *masked = !*masked;
+        let masked = *masked;
+        editor.update(cx, |editor, cx| editor.set_masked(masked, cx));
+        window.focus(&editor.focus_handle(cx), cx);
+        cx.notify();
     }
 
     fn set_auth_type(&mut self, auth_type: Option<RequestAuthType>, cx: &mut Context<Self>) {
@@ -1188,12 +1226,20 @@ impl ProjectConfigEditor {
     fn render_auth(&self, auth_fields: &AuthFields, cx: &mut Context<Self>) -> AnyElement {
         let fields = match auth_fields.auth_type {
             Some(RequestAuthType::Basic) => Some([
-                ("Username", &auth_fields.basic_auth.username),
-                ("Password", &auth_fields.basic_auth.password),
+                ("Username", &auth_fields.basic_auth.username, None),
+                (
+                    "Password",
+                    &auth_fields.basic_auth.password,
+                    Some(("password-mask", auth_fields.basic_auth.password_masked)),
+                ),
             ]),
             Some(RequestAuthType::Bearer) => Some([
-                ("Token", &auth_fields.bearer_auth.token),
-                ("Prefix", &auth_fields.bearer_auth.prefix),
+                (
+                    "Token",
+                    &auth_fields.bearer_auth.token,
+                    Some(("token-mask", auth_fields.bearer_auth.token_masked)),
+                ),
+                ("Prefix", &auth_fields.bearer_auth.prefix, None),
             ]),
             Some(RequestAuthType::None) | None => None,
         };
@@ -1208,17 +1254,37 @@ impl ProjectConfigEditor {
                 .children(
                     fields
                         .into_iter()
-                        .map(|(label, editor)| {
+                        .map(|(label, editor, mask)| {
+                            let input = self::input_box(editor, false, None, cx).when_some(
+                                mask,
+                                |this, (id, masked)| {
+                                    let (icon, tooltip) = if masked {
+                                        (IconAsset::Eye, "Show")
+                                    } else {
+                                        (IconAsset::EyeOff, "Hide")
+                                    };
+                                    this.items_center().child(
+                                        IconButton::new(id, icon)
+                                            .shape(IconButtonShape::Square)
+                                            .icon_color(Color::Muted)
+                                            .size(ButtonSize::None)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text(tooltip))
+                                            .on_click(cx.listener(
+                                                |project_config_editor, _, window, cx| {
+                                                    project_config_editor
+                                                        .toggle_auth_masked(window, cx);
+                                                },
+                                            )),
+                                    )
+                                },
+                            );
                             gpui::div()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
                                 .child(Text::new(label).size(TextSize::Small).color(Color::Default))
-                                .child(
-                                    gpui::div()
-                                        .flex()
-                                        .child(self::input_box(editor, false, None, cx)),
-                                )
+                                .child(gpui::div().flex().child(input))
                         })
                         .collect::<Vec<_>>(),
                 )
