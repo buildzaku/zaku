@@ -3,6 +3,7 @@ use indoc::indoc;
 use language::LanguageRegistry;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
+use url::Url;
 
 use collections::BTreeMap;
 use fs::{Fs, RemoveOptions, TempFs};
@@ -785,6 +786,52 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                     password: "{{password}}".to_string(),
                 }
             ))
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_cookie_store_public_suffix(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let temp_fs = TempFs::new(cx.executor());
+    temp_fs.insert_tree(path!("project"), json!({}));
+
+    let project_path = temp_fs.path().join(path!("project"));
+    let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+    let app_url = Url::parse("https://zaku.workers.dev/").unwrap();
+    let other_url = Url::parse("https://other.workers.dev/").unwrap();
+    let suffix_url = Url::parse("https://workers.dev/").unwrap();
+
+    project.update(cx, |project, cx| {
+        project.cookie_store().update(cx, |cookie_store, cx| {
+            cookie_store.store_response_cookies(
+                [
+                    "shared=1; Domain=.workers.dev",
+                    "app=2; Domain=zaku.workers.dev",
+                ],
+                &app_url,
+                cx,
+            );
+            cookie_store.store_response_cookies(["suffix=3; Domain=workers.dev"], &suffix_url, cx);
+        });
+    });
+
+    project.read_with(cx, |project, cx| {
+        let cookie_store = project.cookie_store().read(cx);
+        assert_eq!(
+            cookie_store.request_cookies(&app_url).collect::<Vec<_>>(),
+            vec![("app", "2")]
+        );
+        assert_eq!(
+            cookie_store.request_cookies(&other_url).collect::<Vec<_>>(),
+            Vec::<(&str, &str)>::new()
+        );
+        assert_eq!(
+            cookie_store
+                .request_cookies(&suffix_url)
+                .collect::<Vec<_>>(),
+            vec![("suffix", "3")]
         );
     });
 }

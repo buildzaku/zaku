@@ -1353,6 +1353,7 @@ dependencies = [
  "cookie",
  "document-features",
  "idna",
+ "indexmap",
  "log",
  "serde",
  "serde_derive",

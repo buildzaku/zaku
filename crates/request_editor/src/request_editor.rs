@@ -3376,6 +3376,542 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_send_request_with_cookies(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let path = request.uri().path().to_string();
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                let response = match path.as_str() {
+                    "/login" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "/users/1")
+                        .header("Set-Cookie", "session=server; Path=/; Secure; HttpOnly")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                tx.unbounded_send((path, headers)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/login"
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/2"
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/login");
+        assert_eq!(headers.get("Cookie"), None);
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/2");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_cookie_header(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let path = request.uri().path().to_string();
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                let response = match path.as_str() {
+                    "/login" => Response::builder()
+                        .status(StatusCode::OK)
+                        .header("Set-Cookie", "session=server")
+                        .header("Set-Cookie", "lang=en")
+                        .header("Set-Cookie", "theme=light; Path=/settings")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                tx.unbounded_send((path, headers)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/login"
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/settings"
+                        headers = [{ name = "Cookie", value = "session=client" }]
+                    "#},
+                    "req3.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        headers = [{ name = "Cookie", value = "" }]
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/login");
+        assert_eq!(headers.get("Cookie"), None);
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/settings");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=client; theme=light; lang=en")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req3.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server; lang=en")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_follows_redirects(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let tx = tx.clone();
+
+            async move {
+                let method = request.method().to_string();
+                let uri = request.uri().to_string();
+                let response = match request.uri().path() {
+                    "/form" => Response::builder()
+                        .status(StatusCode::SEE_OTHER)
+                        .header("Location", "/result")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    "/moved" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "https://cdn.zaku.dev/users/1")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    "/upload" => Response::builder()
+                        .status(StatusCode::PERMANENT_REDIRECT)
+                        .header("Location", "/v2/upload")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    "/loop" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "/loop")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                let headers = request.headers().clone();
+                let mut body = request.into_body();
+                let mut data = String::new();
+                body.read_to_string(&mut data).await.unwrap();
+                tx.unbounded_send((method, uri, headers, data)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "POST"
+                        url = "https://api.zaku.dev/form"
+                        headers = [
+                          { name = "Content-Type", value = "application/json" },
+                          { name = "Authorization", value = "Bearer test-token" }
+                        ]
+                        body = {
+                          type = "json",
+                          data = """
+                        {
+                          "user_id": "1"
+                        }"""
+                        }
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/moved"
+                        headers = [
+                          { name = "Authorization", value = "Bearer test-token" },
+                          { name = "Cookie", value = "session=client" }
+                        ]
+                    "#},
+                    "req3.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "POST"
+                        url = "https://api.zaku.dev/upload"
+                        headers = [{ name = "Content-Type", value = "application/json" }]
+                        body = {
+                          type = "json",
+                          data = """
+                        {
+                          "user_id": "1"
+                        }"""
+                        }
+                    "#},
+                    "req4.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/loop"
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        let (workspace, response_panel, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (method, uri, headers, data) = rx.try_recv().unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(uri, "https://api.zaku.dev/form");
+        assert_eq!(
+            headers
+                .get("Content-Type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            data,
+            indoc! {r#"
+                {
+                  "user_id": "1"
+                }"#}
+        );
+        let (method, uri, headers, data) = rx.try_recv().unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(uri, "https://api.zaku.dev/result");
+        assert_eq!(headers.get("Content-Type"), None);
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer test-token")
+        );
+        assert_eq!(
+            headers.get("Referer").and_then(|value| value.to_str().ok()),
+            Some("https://api.zaku.dev/form")
+        );
+        assert_eq!(data, "");
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (method, uri, headers, _) = rx.try_recv().unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(uri, "https://api.zaku.dev/moved");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=client")
+        );
+        let (method, uri, headers, _) = rx.try_recv().unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(uri, "https://cdn.zaku.dev/users/1");
+        assert_eq!(headers.get("Authorization"), None);
+        assert_eq!(headers.get("Cookie"), None);
+        assert_eq!(
+            headers.get("Referer").and_then(|value| value.to_str().ok()),
+            Some("https://api.zaku.dev/moved")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req3.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (method, uri, _, _) = rx.try_recv().unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(uri, "https://api.zaku.dev/upload");
+        let (method, uri, headers, data) = rx.try_recv().unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(uri, "https://api.zaku.dev/v2/upload");
+        assert_eq!(
+            headers
+                .get("Content-Type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            data,
+            indoc! {r#"
+                {
+                  "user_id": "1"
+                }"#}
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req4.toml")),
+        };
+
+        let request_editor = workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        for _ in 0..=MAX_REDIRECTS {
+            let (_, uri, _, _) = rx.try_recv().unwrap();
+            assert_eq!(uri, "https://api.zaku.dev/loop");
+        }
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        request_editor.read_with(cx, |editor, cx| {
+            assert!(matches!(
+                editor.response().unwrap().read(cx).state(),
+                ResponseState::Error { .. }
+            ));
+        });
+        assert_eq!(
+            response_panel.read_with(cx, |panel, cx| panel.text(cx)),
+            "Error: too many redirects"
+        );
+    }
+
+    #[gpui::test]
     async fn test_send_request_form_url_encoded(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
 

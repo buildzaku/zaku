@@ -2,7 +2,7 @@ pub use cookie_store::Cookie;
 
 use cookie_store::{CookieStore as CookieJar, RawCookie};
 use gpui::{Context, EventEmitter};
-use std::convert::Infallible;
+use std::{cmp::Reverse, convert::Infallible};
 use url::Url;
 
 pub enum CookieStoreEvent {
@@ -29,7 +29,12 @@ impl CookieStore {
     }
 
     pub fn request_cookies(&self, url: &Url) -> impl Iterator<Item = (&str, &str)> {
-        self.cookie_jar.get_request_values(url)
+        let mut cookies = self.cookie_jar.matches(url);
+        // Longer paths first, then creation order, per RFC 6265 §5.4.
+        cookies.sort_by_key(|cookie| Reverse(cookie.path.len()));
+        cookies
+            .into_iter()
+            .map(|cookie| (cookie.name(), cookie.value()))
     }
 
     pub fn store_response_cookies(
