@@ -10,6 +10,7 @@ use db::{
     kv::KeyValueStore, query, sql::domain::Domain, sql_macros::sql,
 };
 use fs::Fs;
+use project::cookie_store::Cookie;
 use serde::{Deserialize, Serialize};
 use util::ResultExt;
 use uuid::Uuid;
@@ -360,6 +361,19 @@ impl WorkspaceDb {
                     Self::save_pane(connection, workspace.id, &workspace.center_pane)
                         .context("failed to save center pane")?;
 
+                    let cookies = serde_json::to_string(&workspace.cookies)
+                        .context("failed to serialize cookies")?;
+                    connection
+                        .exec_bound(sql!(
+                            INSERT INTO cookie_jar(workspace_id, cookies)
+                            VALUES (?1, ?2)
+                            ON CONFLICT(workspace_id)
+                            DO UPDATE SET cookies = excluded.cookies
+                        ))
+                        .context("failed to prepare cookie jar upsert query")
+                        .and_then(|mut stmt| stmt((workspace.id, cookies.as_str())))
+                        .context("failed to upsert cookie jar")?;
+
                     Ok(())
                 })
             })
@@ -645,6 +659,10 @@ impl WorkspaceDb {
                                 display,
                                 session_id,
                                 window_id,
+                                cookies: Self::get_cookies(connection, workspace_id)
+                                    .context("failed to get cookies")
+                                    .log_err()
+                                    .unwrap_or_default(),
                             })
                         },
                     )
@@ -653,6 +671,26 @@ impl WorkspaceDb {
         .context("No workspace found for path")
         .log_err()
         .flatten()
+    }
+
+    fn get_cookies(
+        connection: &Connection,
+        workspace_id: WorkspaceId,
+    ) -> anyhow::Result<Vec<Cookie<'static>>> {
+        let cookies = connection
+            .select_row_bound::<WorkspaceId, String>(sql!(
+                SELECT cookies
+                FROM cookie_jar
+                WHERE workspace_id = ?
+            ))
+            .context("failed to prepare cookie jar query")
+            .and_then(|mut stmt| stmt(workspace_id))
+            .context("failed to query cookie jar")?;
+
+        match cookies {
+            Some(cookies) => serde_json::from_str(&cookies).context("failed to parse cookies"),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn get_center_pane(
@@ -810,6 +848,16 @@ impl Domain for WorkspaceDb {
                 ON UPDATE CASCADE
             ) STRICT;
         ),
+        sql!(
+            CREATE TABLE IF NOT EXISTS cookie_jar(
+                id INTEGER PRIMARY KEY,
+                workspace_id INTEGER NOT NULL UNIQUE,
+                cookies TEXT NOT NULL,
+                FOREIGN KEY(workspace_id) REFERENCES workspace(id)
+                ON DELETE CASCADE
+                ON UPDATE CASCADE
+            ) STRICT;
+        ),
     ];
 }
 
@@ -890,6 +938,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -902,6 +951,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -933,6 +983,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -945,6 +996,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(11),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -972,6 +1024,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1106,6 +1159,7 @@ mod tests {
                     display: None,
                     session_id: Some("session-uuid".to_string()),
                     window_id: Some(window_id),
+                    cookies: Vec::new(),
                 })
                 .await;
         }
@@ -1168,6 +1222,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(1),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -1180,6 +1235,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(2),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1412,6 +1468,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1435,6 +1492,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1472,6 +1530,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -1484,6 +1543,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1519,6 +1579,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 

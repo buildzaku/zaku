@@ -1,6 +1,7 @@
 mod items;
 mod persistence;
 
+use anyhow::anyhow;
 use base64::Engine as _;
 use futures::{FutureExt, io::AsyncReadExt};
 use gpui::{
@@ -18,7 +19,7 @@ use strum::IntoEnumIterator;
 
 use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
 use http_client::{
-    AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, Url, http,
+    AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, StatusCode, Url, http,
 };
 use input::InputField;
 use language::{Buffer, PLAIN_TEXT};
@@ -42,6 +43,8 @@ use ui::{
     StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
+
+const MAX_REDIRECTS: usize = 10;
 
 pub fn init(cx: &mut App) {
     workspace::register_project_item::<RequestEditor>(cx);
@@ -1619,6 +1622,7 @@ impl RequestEditor {
 
         let request_started_at = Instant::now();
         let http_client = self.http_client.clone();
+        let cookie_store = self.project.read(cx).cookie_store().clone();
         let languages = AppState::global(cx).languages.clone();
 
         self.request_task = window.spawn(cx, async move |cx| {
@@ -1650,21 +1654,210 @@ impl RequestEditor {
                 }
             }
 
-            let mut builder = Builder::new()
-                .method(request_method)
-                .uri(request_url.as_str())
-                .follow_redirects(RedirectPolicy::FollowAll);
+            let progress_timer = cx
+                .background_executor()
+                .timer(Duration::from_millis(50))
+                .fuse();
+            futures::pin_mut!(progress_timer);
 
-            if !request_headers.is_empty() {
-                for (name, value) in request_headers {
+            let mut request_method = request_method;
+            let mut request_headers = request_headers;
+            let mut request_body = request_body;
+            let mut redirect_count = 0;
+            let send_result: anyhow::Result<http::Response<AsyncBody>> = loop {
+                let mut headers = request_headers.clone();
+                let request_cookies = cookie_store.read_with(cx, |cookie_store, _| {
+                    let request_cookie_names = headers
+                        .iter()
+                        .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+                        .flat_map(|(_, value)| value.split(';'))
+                        .filter_map(|cookie| Some(cookie.split_once('=')?.0.trim()))
+                        .collect::<Vec<_>>();
+                    cookie_store
+                        .request_cookies(&request_url)
+                        .filter(|(name, _)| !request_cookie_names.contains(name))
+                        .map(|(name, value)| format!("{name}={value}"))
+                        .collect::<Vec<_>>()
+                });
+                if !request_cookies.is_empty() {
+                    let request_cookies = request_cookies.join("; ");
+                    match headers
+                        .iter_mut()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+                    {
+                        Some((_, value)) => {
+                            let existing_cookies = value.trim_end_matches([';', ' ']);
+                            *value = if existing_cookies.is_empty() {
+                                request_cookies
+                            } else {
+                                format!("{existing_cookies}; {request_cookies}")
+                            };
+                        }
+                        None => headers.push(("Cookie".to_string(), request_cookies)),
+                    }
+                }
+
+                let mut builder = Builder::new()
+                    .method(request_method.clone())
+                    .uri(request_url.as_str())
+                    .follow_redirects(RedirectPolicy::NoFollow);
+                for (name, value) in &headers {
                     builder = builder.header(name.as_str(), value.as_str());
                 }
-            }
 
-            let request_body = request_body.map_or_else(AsyncBody::empty, AsyncBody::from);
-            let request = match builder.body(request_body) {
-                Ok(request) => request,
+                let request = match builder.body(
+                    request_body
+                        .clone()
+                        .map_or_else(AsyncBody::empty, AsyncBody::from),
+                ) {
+                    Ok(request) => request,
+                    Err(error) => break Err(error.into()),
+                };
+
+                let send_request = http_client.send(request).fuse();
+                futures::pin_mut!(send_request);
+
+                let received = loop {
+                    futures::select_biased! {
+                        send_result = send_request => break send_result,
+                        () = progress_timer => {
+                            let still_active = response.update(cx, |response, cx| {
+                                response.set_state(
+                                    request_id,
+                                    ResponseState::Fetching {
+                                        bytes_received: 0,
+                                        elapsed_duration: request_started_at.elapsed(),
+                                    },
+                                    cx,
+                                )
+                            });
+                            if !still_active {
+                                return;
+                            }
+
+                            progress_timer.set(
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(50))
+                                    .fuse(),
+                            );
+                        }
+                    }
+                };
+                let received = match received {
+                    Ok(received) => received,
+                    Err(error) => break Err(error),
+                };
+
+                cookie_store.update(cx, |cookie_store, cx| {
+                    cookie_store.store_response_cookies(
+                        received
+                            .headers()
+                            .get_all(http::header::SET_COOKIE)
+                            .iter()
+                            .map(|header| String::from_utf8_lossy(header.as_bytes())),
+                        &request_url,
+                        cx,
+                    );
+                });
+
+                let status_code = received.status();
+                if !matches!(
+                    status_code,
+                    StatusCode::MOVED_PERMANENTLY
+                        | StatusCode::FOUND
+                        | StatusCode::SEE_OTHER
+                        | StatusCode::TEMPORARY_REDIRECT
+                        | StatusCode::PERMANENT_REDIRECT
+                ) {
+                    break Ok(received);
+                }
+
+                let Some(location) = received
+                    .headers()
+                    .get(http::header::LOCATION)
+                    .and_then(|location| std::str::from_utf8(location.as_bytes()).ok())
+                    .and_then(|location| request_url.join(location).ok())
+                else {
+                    break Ok(received);
+                };
+                if redirect_count == MAX_REDIRECTS {
+                    break Err(anyhow!("too many redirects"));
+                }
+                if location.scheme() != "http" && location.scheme() != "https" {
+                    break Err(anyhow!(
+                        "redirect to {location} has an unsupported URL scheme"
+                    ));
+                }
+                redirect_count += 1;
+
+                if status_code == StatusCode::SEE_OTHER
+                    || (matches!(
+                        status_code,
+                        StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND
+                    ) && request_method == Method::POST)
+                {
+                    if request_method != Method::HEAD {
+                        request_method = Method::GET;
+                    }
+                    request_body = None;
+                    request_headers.retain(|(name, _)| {
+                        ![
+                            "content-type",
+                            "content-length",
+                            "content-encoding",
+                            "transfer-encoding",
+                        ]
+                        .iter()
+                        .any(|header| name.eq_ignore_ascii_case(header))
+                    });
+                }
+
+                if location.host_str() != request_url.host_str()
+                    || location.port_or_known_default() != request_url.port_or_known_default()
+                    || location.scheme() != request_url.scheme()
+                {
+                    request_headers.retain(|(name, _)| {
+                        ![
+                            "authorization",
+                            "cookie",
+                            "cookie2",
+                            "proxy-authorization",
+                            "www-authenticate",
+                        ]
+                        .iter()
+                        .any(|header| name.eq_ignore_ascii_case(header))
+                    });
+                }
+
+                if location.scheme() != "http" || request_url.scheme() != "https" {
+                    let mut referer = request_url.clone();
+                    referer
+                        .set_username("")
+                        .expect("http URL should accept a username");
+                    referer
+                        .set_password(None)
+                        .expect("http URL should accept a password");
+                    referer.set_fragment(None);
+                    request_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("referer"));
+                    request_headers.push(("Referer".to_string(), referer.to_string()));
+                }
+
+                request_url = location;
+            };
+
+            let mut received = match send_result {
+                Ok(received) => received,
                 Err(error) => {
+                    let causes = error
+                        .chain()
+                        .skip(1)
+                        .map(|cause| format!("  - {cause}"))
+                        .collect::<Vec<_>>();
+                    let payload = if causes.is_empty() {
+                        format!("Error: {error}")
+                    } else {
+                        format!("Error: {error}\n\nCaused by:\n{}", causes.join("\n"))
+                    };
                     response.update(cx, |response, cx| {
                         response.set_state(
                             request_id,
@@ -1674,82 +1867,9 @@ impl RequestEditor {
                             },
                             cx,
                         );
-                        response.set_payload(request_id, format!("Error: {error}"), None, None, cx);
+                        response.set_payload(request_id, payload, None, None, cx);
                     });
                     return;
-                }
-            };
-
-            let progress_timer = cx
-                .background_executor()
-                .timer(Duration::from_millis(50))
-                .fuse();
-            futures::pin_mut!(progress_timer);
-
-            let send_request = http_client.send(request).fuse();
-            futures::pin_mut!(send_request);
-
-            let mut received = loop {
-                futures::select_biased! {
-                    send_result = send_request => {
-                        match send_result {
-                            Ok(response) => break response,
-                            Err(error) => {
-                                let causes = error
-                                    .chain()
-                                    .skip(1)
-                                    .map(|cause| format!("  - {cause}"))
-                                    .collect::<Vec<_>>();
-                                let payload = if causes.is_empty() {
-                                    format!("Error: {error}")
-                                } else {
-                                    format!(
-                                        "Error: {error}\n\nCaused by:\n{}",
-                                        causes.join("\n")
-                                    )
-                                };
-                                response.update(cx, |response, cx| {
-                                    response.set_state(
-                                        request_id,
-                                        ResponseState::Error {
-                                            bytes_received: 0,
-                                            elapsed_duration: request_started_at.elapsed(),
-                                        },
-                                        cx,
-                                    );
-                                    response.set_payload(
-                                        request_id,
-                                        payload,
-                                        None,
-                                        None,
-                                        cx,
-                                    );
-                                });
-                                return;
-                            }
-                        }
-                    }
-                    () = progress_timer => {
-                        let still_active = response.update(cx, |response, cx| {
-                            response.set_state(
-                                request_id,
-                                ResponseState::Fetching {
-                                    bytes_received: 0,
-                                    elapsed_duration: request_started_at.elapsed(),
-                                },
-                                cx,
-                            )
-                        });
-                        if !still_active {
-                            return;
-                        }
-
-                        progress_timer.set(
-                            cx.background_executor()
-                                .timer(Duration::from_millis(50))
-                                .fuse(),
-                        );
-                    }
                 }
             };
 

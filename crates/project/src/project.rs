@@ -1,4 +1,5 @@
 pub mod buffer_store;
+pub mod cookie_store;
 pub mod git_store;
 pub mod project_config_buffer_store;
 pub mod project_config_store;
@@ -45,6 +46,7 @@ use worktree::{EnvironmentFile, FolderFile, ProjectFile};
 
 use crate::{
     buffer_store::{BufferStore, BufferStoreEvent, is_not_found_error},
+    cookie_store::CookieStore,
     git_store::GitStore,
     project_config_buffer_store::{ProjectConfigBufferStore, ProjectConfigBufferStoreEvent},
     project_config_store::{
@@ -301,6 +303,7 @@ pub struct Project {
     project_config_buffer_store: Entity<ProjectConfigBufferStore>,
     git_store: Entity<GitStore>,
     project_config_store: Entity<ProjectConfigStore>,
+    cookie_store: Entity<CookieStore>,
     languages: Arc<LanguageRegistry>,
     active_entry: Option<ProjectEntryId>,
     metadata_by_entry_id: HashMap<ProjectEntryId, EntryMetadataState>,
@@ -334,6 +337,7 @@ impl Project {
             let worktree_store = worktree_store.clone();
             move |cx| ProjectConfigStore::new(&worktree_store, fs, cx)
         });
+        let cookie_store = cx.new(|_| CookieStore::default());
         cx.subscribe(&worktree_store, |this, _, event, cx| {
             this.on_worktree_store_event(event, cx);
         })
@@ -363,6 +367,7 @@ impl Project {
             project_config_buffer_store,
             git_store,
             project_config_store,
+            cookie_store,
             languages,
             active_entry: None,
             metadata_by_entry_id: HashMap::default(),
@@ -701,6 +706,10 @@ impl Project {
 
     pub fn project_config_store(&self) -> &Entity<ProjectConfigStore> {
         &self.project_config_store
+    }
+
+    pub fn cookie_store(&self) -> &Entity<CookieStore> {
+        &self.cookie_store
     }
 
     #[inline]
