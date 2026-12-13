@@ -10,7 +10,8 @@ use fs::{Fs, RemoveOptions, TempFs};
 use path::{PathStyle, RelPath, rel_path};
 use project::{
     Project, ProjectConfigBuffer, ProjectEvent, ProjectItem, ProjectPath, RequestBuffer,
-    RequestBufferEvent, project_config_store::RequestScope,
+    RequestBufferEvent,
+    project_config_store::{RequestScope, ResolvedRequestSettings, ResolvedSetting},
 };
 use util_macros::path;
 use worktree::{
@@ -790,6 +791,129 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                     password: "{{password}}".to_string(),
                 }
             ))
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_inherited_settings_for_path(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let temp_fs = TempFs::new(cx.executor());
+    temp_fs.insert_tree(
+        path!("project"),
+        json!({
+            ".zaku": {
+                "project.toml": indoc! {"
+                    [meta]
+                    version = 1
+
+                    [request]
+                    settings = { send_cookies = false }
+                "},
+            },
+            "foo": {
+                ".zaku": {
+                    "folder.toml": indoc! {"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        settings = { store_cookies = false }
+                    "},
+                },
+                "bar": {
+                    ".zaku": {
+                        "folder.toml": indoc! {"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            settings = { send_cookies = true }
+                        "},
+                    },
+                    "req3.toml": "",
+                },
+                "baz": {
+                    "req4.toml": "",
+                },
+                "req2.toml": "",
+            },
+            "req1.toml": "",
+        }),
+    );
+
+    let project_path = temp_fs.path().join(path!("project"));
+    let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+    let root_worktree = project.update(cx, |project, cx| project.root_worktree(cx).unwrap());
+    let worktree_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
+    cx.run_until_parked();
+
+    project.read_with(cx, |project, cx| {
+        let project_config_store = project.project_config_store().read(cx);
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("req1.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Project),
+                },
+                store_cookies: ResolvedSetting {
+                    value: true,
+                    scope: None,
+                },
+            }
+        );
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/req2.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Project),
+                },
+                store_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Folder(rel_path("foo").into())),
+                },
+            }
+        );
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/bar/req3.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: true,
+                    scope: Some(RequestScope::Folder(rel_path("foo/bar").into())),
+                },
+                store_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Folder(rel_path("foo").into())),
+                },
+            }
+        );
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/baz/req4.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Project),
+                },
+                store_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Folder(rel_path("foo").into())),
+                },
+            }
         );
     });
 }

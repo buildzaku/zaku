@@ -2649,7 +2649,7 @@ async fn test_response_panel_auto_hidden_without_context(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext) {
+async fn test_open_inherited_source_from_request(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
 
     let app_db = AppDatabase::test_new();
@@ -2668,6 +2668,7 @@ async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext)
 
                         [request]
                         auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                        settings = { send_cookies = false }
                     "#},
                 },
                 "req1.toml": indoc! {r#"
@@ -2722,6 +2723,39 @@ async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext)
         )))
     );
     assert!(cx.debug_bounds("BUTTON-auth-type").is_some());
+
+    open_path(
+        open_result.window,
+        ProjectPath::from((worktree_id, rel_path("foo/req1.toml"))),
+        &mut cx,
+    )
+    .await;
+
+    let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
+    cx.simulate_click(tab_bounds.center(), Modifiers::default());
+    let link_bounds = cx.debug_bounds("LINK-foo").unwrap();
+    cx.simulate_click(link_bounds.center(), Modifiers::default());
+    pane.condition::<PaneEvent>(&cx, |pane, cx| {
+        pane.active_item()
+            .and_then(|item| item.project_path(cx))
+            .is_some_and(|project_path| {
+                project_path.path.as_ref() == rel_path("foo/.zaku/folder.toml")
+            })
+    })
+    .await;
+    cx.run_until_parked();
+
+    assert_eq!(
+        pane.read_with(&cx, |pane, cx| {
+            pane.active_item().and_then(|item| item.project_path(cx))
+        }),
+        Some(ProjectPath::from((
+            worktree_id,
+            rel_path("foo/.zaku/folder.toml")
+        )))
+    );
+    assert!(cx.debug_bounds("CHECKBOX-send-cookies").is_some());
+    assert!(cx.debug_bounds("BUTTON-auth-type").is_none());
 }
 
 #[gpui::test]

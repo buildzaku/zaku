@@ -302,7 +302,7 @@ mod tests {
                 type = "json",
                 data = """
             {
-              "hello": "world"
+              "query": "zaku"
             }"""
             }
         "#});
@@ -349,7 +349,7 @@ mod tests {
                     body: Some(RequestFileBody::Json {
                         data: indoc! {r#"
                             {
-                              "hello": "world"
+                              "query": "zaku"
                             }"#}
                         .to_string(),
                     }),
@@ -401,7 +401,7 @@ mod tests {
                 body: Some(RequestFileBody::Json {
                     data: indoc! {r#"
                         {
-                          "hello": "world"
+                          "query": "zaku"
                         }"#}
                     .to_string(),
                 }),
@@ -430,7 +430,7 @@ mod tests {
               type = "json",
               data = """
             {
-              "hello": "world"
+              "query": "zaku"
             }"""
             }
         "#};
@@ -749,6 +749,92 @@ mod tests {
             method = "GET"
             url = "https://api.zaku.dev/users/1"
             auth = { type = "none" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+    }
+
+    #[gpui::test]
+    async fn test_request_settings_round_trip() {
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "POST".to_string(),
+                url: "https://api.zaku.dev/search".to_string(),
+                params: Vec::new(),
+                auth: None,
+                headers: Vec::new(),
+                body: Some(RequestFileBody::Json {
+                    data: indoc! {r#"
+                        {
+                          "query": "zaku"
+                        }"#}
+                    .to_string(),
+                }),
+                settings: Some(RequestSettings {
+                    send_cookies: Some(false),
+                    store_cookies: Some(false),
+                }),
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "POST"
+            url = "https://api.zaku.dev/search"
+            body = {
+              type = "json",
+              data = """
+            {
+              "query": "zaku"
+            }"""
+            }
+            settings = { send_cookies = false, store_cookies = false }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: None,
+                headers: Vec::new(),
+                body: None,
+                settings: Some(RequestSettings {
+                    send_cookies: None,
+                    store_cookies: Some(true),
+                }),
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            settings = { store_cookies = true }
         "#};
 
         assert_eq!(serialized, expected);

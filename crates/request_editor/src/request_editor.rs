@@ -3177,7 +3177,7 @@ mod tests {
                     data,
                     indoc! {r#"
                         {
-                          "hello": "world"
+                          "query": "zaku"
                         }"#}
                 );
                 tx.send(()).unwrap();
@@ -3209,7 +3209,7 @@ mod tests {
                           type = "json",
                           data = """
                         {
-                          "hello": "world"
+                          "query": "zaku"
                         }"""
                         }
                     "#}
@@ -3659,7 +3659,7 @@ mod tests {
 
             async move {
                 let response = match path.as_str() {
-                    "/login" => Response::builder()
+                    "/session" => Response::builder()
                         .status(StatusCode::FOUND)
                         .header("Location", "/users/1")
                         .header("Set-Cookie", "session=server; Path=/; Secure; HttpOnly")
@@ -3689,7 +3689,7 @@ mod tests {
 
                         [http]
                         method = "GET"
-                        url = "https://api.zaku.dev/login"
+                        url = "https://api.zaku.dev/session"
                     "#},
                     "req2.toml": indoc! {r#"
                         [meta]
@@ -3727,7 +3727,7 @@ mod tests {
         });
         cx.run_until_parked();
         let (path, headers) = rx.try_recv().unwrap();
-        assert_eq!(path, "/login");
+        assert_eq!(path, "/session");
         assert_eq!(headers.get("Cookie"), None);
         let (path, headers) = rx.try_recv().unwrap();
         assert_eq!(path, "/users/1");
@@ -3775,7 +3775,7 @@ mod tests {
 
             async move {
                 let response = match path.as_str() {
-                    "/login" => Response::builder()
+                    "/session" => Response::builder()
                         .status(StatusCode::OK)
                         .header("Set-Cookie", "session=server")
                         .header("Set-Cookie", "lang=en")
@@ -3806,7 +3806,7 @@ mod tests {
 
                         [http]
                         method = "GET"
-                        url = "https://api.zaku.dev/login"
+                        url = "https://api.zaku.dev/session"
                     "#},
                     "req2.toml": indoc! {r#"
                         [meta]
@@ -3854,7 +3854,7 @@ mod tests {
         });
         cx.run_until_parked();
         let (path, headers) = rx.try_recv().unwrap();
-        assert_eq!(path, "/login");
+        assert_eq!(path, "/session");
         assert_eq!(headers.get("Cookie"), None);
 
         let request_path = ProjectPath {
@@ -3903,6 +3903,207 @@ mod tests {
         assert_eq!(
             headers.get("Cookie").and_then(|value| value.to_str().ok()),
             Some("session=server; lang=en")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_cookie_settings(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let path = request.uri().path().to_string();
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                let response = match path.as_str() {
+                    "/session" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "/users/1")
+                        .header("Set-Cookie", "session=server")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                tx.unbounded_send((path, headers)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    ".zaku": {
+                        "folder.toml": indoc! {"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            settings = { send_cookies = false, store_cookies = false }
+                        "},
+                    },
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/session"
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/2"
+                        headers = [{ name = "Cookie", value = "session=client" }]
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap());
+        let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+        cx.run_until_parked();
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+        let url = Url::parse("https://api.zaku.dev/").unwrap();
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(headers.get("Cookie"), None);
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(headers.get("Cookie"), None);
+        project.read_with(cx, |project, cx| {
+            assert_eq!(
+                project
+                    .cookie_store()
+                    .read(cx)
+                    .request_cookies(&url)
+                    .collect::<Vec<_>>(),
+                Vec::<(&str, &str)>::new()
+            );
+        });
+
+        temp_fs
+            .write(
+                &project_path.join(path!("foo/.zaku/folder.toml")),
+                indoc! {b"
+                    [meta]
+                    version = 1
+
+                    [request]
+                    settings = { send_cookies = false }
+                "},
+            )
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+        cx.run_until_parked();
+
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(headers.get("Cookie"), None);
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(headers.get("Cookie"), None);
+        project.read_with(cx, |project, cx| {
+            assert_eq!(
+                project
+                    .cookie_store()
+                    .read(cx)
+                    .request_cookies(&url)
+                    .collect::<Vec<_>>(),
+                vec![("session", "server")]
+            );
+        });
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/2");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=client")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-send-cookies").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server")
         );
     }
 
@@ -5249,6 +5450,10 @@ mod tests {
                 editor.set_text("{{token}}", window, cx);
             });
         });
+        let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-store-cookies").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
 
         workspace
             .update_in(cx, |workspace, window, cx| {
@@ -5296,6 +5501,7 @@ mod tests {
                 }
               ]
             }
+            settings = { store_cookies = false }
         "#};
         assert_eq!(saved, expected);
 
@@ -5352,7 +5558,10 @@ mod tests {
                         },
                     ],
                 }),
-                settings: None,
+                settings: Some(RequestSettings {
+                    send_cookies: None,
+                    store_cookies: Some(false),
+                }),
             },
         };
 
@@ -5365,6 +5574,53 @@ mod tests {
             }),
             Some(true)
         );
+
+        let button_bounds = cx.debug_bounds("BUTTON-store-cookies-reset").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
+            })
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+
+        let saved = temp_fs
+            .load("project/foo/req1.toml".as_ref())
+            .await
+            .unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "POST"
+            url = "https://api.zaku.dev/form-urlencoded/edit"
+            params = [
+              { name = "query", value = "zaku" },
+              { name = "debug", value = "1", disabled = true },
+              { name = "test", value = "1" }
+            ]
+            auth = { type = "bearer", token = "{{token}}" }
+            headers = [
+              { name = "Content-Type", value = "application/x-www-form-urlencoded", disabled = true },
+              { name = "X-Debug", value = "1", disabled = true }
+            ]
+            body = {
+              type = "form-urlencoded",
+              data = [
+                { name = "bar", value = "baz" },
+                {
+                  name = "baz",
+                  value = """
+            the quick brown fox
+            jumps over the lazy dog""",
+                  disabled = true
+                }
+              ]
+            }
+        "#};
+        assert_eq!(saved, expected);
     }
 
     #[gpui::test]
