@@ -1343,19 +1343,20 @@ impl ProjectConfigEditor {
                                     } else {
                                         (IconAsset::EyeOff, "Hide")
                                     };
-                                    this.items_center().child(
-                                        IconButton::new(id, icon)
-                                            .shape(IconButtonShape::Square)
-                                            .icon_color(Color::Muted)
-                                            .size(ButtonSize::None)
-                                            .icon_size(IconSize::Small)
-                                            .tooltip(Tooltip::text(tooltip))
-                                            .on_click(cx.listener(
-                                                |project_config_editor, _, window, cx| {
-                                                    project_config_editor
-                                                        .toggle_auth_masked(window, cx);
-                                                },
-                                            )),
+                                    this.items_center().gap_2().pr_1().child(
+                                        gpui::div().my_neg_0p5().child(
+                                            IconButton::new(id, icon)
+                                                .shape(IconButtonShape::Square)
+                                                .icon_color(Color::Muted)
+                                                .icon_size(IconSize::Small)
+                                                .tooltip(Tooltip::text(tooltip))
+                                                .on_click(cx.listener(
+                                                    |project_config_editor, _, window, cx| {
+                                                        project_config_editor
+                                                            .toggle_auth_masked(window, cx);
+                                                    },
+                                                )),
+                                        ),
                                     )
                                 },
                             );
