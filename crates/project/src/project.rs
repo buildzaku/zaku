@@ -16,9 +16,9 @@ pub use worktree::{
     ConfigFile, ConfigFileKind, ConfigFileState, ConfigFileType, Entry, EntryKind,
     EnvironmentColor, File, ProjectEntryId, RequestAuth, RequestAuthType, RequestFile,
     RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader, RequestFileHttp,
-    RequestFileMeta, RequestFileParam, RequestFileState, Snapshot, UpdatedEntriesSet,
-    UpdatedGitRepositoriesSet, UpdatedGitRepository, Variable, Worktree, WorktreeId,
-    is_variable_name_char, request_method_short_name, substitute_variables_in_str,
+    RequestFileMeta, RequestFileParam, RequestFileState, RequestSetting, RequestSettings, Snapshot,
+    UpdatedEntriesSet, UpdatedGitRepositoriesSet, UpdatedGitRepository, Variable, Worktree,
+    WorktreeId, is_variable_name_char, request_method_short_name, substitute_variables_in_str,
     variable_ranges_in_str,
 };
 

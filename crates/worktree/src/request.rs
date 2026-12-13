@@ -42,6 +42,8 @@ pub struct RequestFileHttp {
     pub headers: Vec<RequestFileHeader>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<RequestFileBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<RequestSettings>,
 }
 
 impl Default for RequestFileHttp {
@@ -53,6 +55,7 @@ impl Default for RequestFileHttp {
             auth: None,
             headers: Vec::new(),
             body: None,
+            settings: None,
         }
     }
 }
@@ -197,6 +200,54 @@ impl RequestAuthType {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_cookies: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_cookies: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
+pub enum RequestSetting {
+    SendCookies,
+    StoreCookies,
+}
+
+impl RequestSetting {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::SendCookies => "Automatically send cookies",
+            Self::StoreCookies => "Automatically store cookies",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::SendCookies => {
+                "Attach matching cookies from the cookie jar. Your own Cookie header is always sent."
+            }
+            Self::StoreCookies => {
+                "Save cookies from Set-Cookie response headers into the cookie jar."
+            }
+        }
+    }
+
+    pub fn value(&self, settings: &RequestSettings) -> Option<bool> {
+        match self {
+            Self::SendCookies => settings.send_cookies,
+            Self::StoreCookies => settings.store_cookies,
+        }
+    }
+
+    pub fn set_value(&self, settings: &mut RequestSettings, value: Option<bool>) {
+        match self {
+            Self::SendCookies => settings.send_cookies = value,
+            Self::StoreCookies => settings.store_cookies = value,
+        }
+    }
+}
+
 pub fn parse_request_file(contents: &str) -> RequestFileState {
     match toml::from_str::<RequestFile>(contents) {
         Ok(request_file) => RequestFileState::Parsed(request_file),
@@ -302,6 +353,7 @@ mod tests {
                             }"#}
                         .to_string(),
                     }),
+                    settings: None,
                 },
             })
         );
@@ -353,6 +405,7 @@ mod tests {
                         }"#}
                     .to_string(),
                 }),
+                settings: None,
             },
         };
 
@@ -455,6 +508,7 @@ mod tests {
                         },
                     ],
                 }),
+                settings: None,
             },
         };
 
@@ -507,6 +561,7 @@ mod tests {
                 auth: None,
                 headers: Vec::new(),
                 body: Some(RequestFileBody::FormUrlEncoded { data: Vec::new() }),
+                settings: None,
             },
         };
 
@@ -544,6 +599,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -578,6 +634,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -612,6 +669,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -646,6 +704,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -677,6 +736,7 @@ mod tests {
                 auth: Some(RequestAuth::None),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 

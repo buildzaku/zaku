@@ -10,7 +10,7 @@ use fs::{Fs, RemoveOptions, TempFs};
 use path::{PathStyle, RelPath, rel_path};
 use project::{
     Project, ProjectConfigBuffer, ProjectEvent, ProjectItem, ProjectPath, RequestBuffer,
-    RequestBufferEvent, project_config_store::RequestAuthScope,
+    RequestBufferEvent, project_config_store::RequestScope,
 };
 use util_macros::path;
 use worktree::{
@@ -133,6 +133,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -186,6 +187,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "1".to_string(),
@@ -303,6 +305,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -396,6 +399,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -744,7 +748,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("req1.toml")),
             }),
             Some((
-                RequestAuthScope::Project,
+                RequestScope::Project,
                 &RequestAuth::Bearer {
                     token: "{{token}}".to_string(),
                     prefix: None,
@@ -757,7 +761,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("foo/req2.toml")),
             }),
             Some((
-                RequestAuthScope::Folder(rel_path("foo").into()),
+                RequestScope::Folder(rel_path("foo").into()),
                 &RequestAuth::Basic {
                     username: "{{username}}".to_string(),
                     password: "{{password}}".to_string(),
@@ -770,7 +774,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("foo/bar/req3.toml")),
             }),
             Some((
-                RequestAuthScope::Folder(rel_path("foo/bar").into()),
+                RequestScope::Folder(rel_path("foo/bar").into()),
                 &RequestAuth::None
             ))
         );
@@ -780,7 +784,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("foo/baz/req4.toml")),
             }),
             Some((
-                RequestAuthScope::Folder(rel_path("foo").into()),
+                RequestScope::Folder(rel_path("foo").into()),
                 &RequestAuth::Basic {
                     username: "{{username}}".to_string(),
                     password: "{{password}}".to_string(),
@@ -1096,6 +1100,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -1147,6 +1152,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "http://localhost:4321".to_string(),
@@ -1220,6 +1226,7 @@ async fn test_find_or_create_worktree_does_not_miss_initial_scan(cx: &mut TestAp
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -1422,6 +1429,7 @@ async fn test_edit_request_buffer_while_it_reloads(cx: &mut TestAppContext) {
             auth: None,
             headers: vec![],
             body: None,
+            settings: None,
         },
     });
     buffer.update(cx, |buffer, cx| {
@@ -1487,6 +1495,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     auth: None,
                     headers: vec![],
                     body: None,
+                    settings: None,
                 },
             }),
             cx,
@@ -1508,6 +1517,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     auth: None,
                     headers: vec![],
                     body: None,
+                    settings: None,
                 },
             }),
             cx,

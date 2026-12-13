@@ -17,6 +17,7 @@ use std::{
 };
 use strum::IntoEnumIterator;
 
+use actions::project_config_editor::{OpenSettingsAt, ProjectConfigEditorTab};
 use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
 use http_client::{
     AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, StatusCode, Url, http,
@@ -28,8 +29,11 @@ use path::PathStyle;
 use project::{
     Project, ProjectPath, RequestAuth, RequestAuthType, RequestBuffer, RequestBufferEvent,
     RequestFile, RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader,
-    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, Variable,
-    project_config_store::{ProjectConfigStoreEvent, RequestAuthScope, VariableScope},
+    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, RequestSetting,
+    RequestSettings, Variable,
+    project_config_store::{
+        ProjectConfigStoreEvent, RequestScope, ResolvedRequestSettings, VariableScope,
+    },
 };
 use response_panel::{
     Response, ResponseCookie, ResponseHeader, ResponsePanel, ResponsePanelTab, ResponseState,
@@ -37,10 +41,11 @@ use response_panel::{
 };
 use theme::{ActiveTheme, GlobalTheme};
 use ui::{
-    Button, ButtonCommon, ButtonSize, ButtonVariant, Clickable, Color, ContextMenu, DropdownMenu,
-    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconButtonShape,
-    IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars,
-    StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    Button, ButtonCommon, ButtonSize, ButtonVariant, Checkbox, Clickable, Color, ContextMenu,
+    DropdownMenu, DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton,
+    IconButtonShape, IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes,
+    Scrollbars, StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout,
+    WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
 
@@ -276,6 +281,7 @@ enum RequestEditorTab {
     Authorization,
     Headers,
     Body,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +308,7 @@ struct RequestHttp {
     body_type: Option<RequestBodyType>,
     body: Option<RequestBody>,
     form_url_encoded: Vec<KeyValueRow>,
+    settings: RequestSettings,
 }
 
 impl RequestHttp {
@@ -496,6 +503,7 @@ impl Request {
             body_type,
             body,
             form_url_encoded,
+            settings: request_file.http.settings.unwrap_or_default(),
         };
         http.url_editor(cx).update(cx, |editor, _| {
             editor.set_completion_provider(Some(variable_provider.clone()));
@@ -584,6 +592,8 @@ impl RequestSnapshot {
                         },
                     })
                 }),
+                settings: (request.http.settings != RequestSettings::default())
+                    .then_some(request.http.settings),
             },
         })
     }
@@ -1027,6 +1037,16 @@ impl RequestEditor {
         self.project.read(cx).path_style(cx)
     }
 
+    fn inherited_request_settings(&self, cx: &App) -> ResolvedRequestSettings {
+        self.project_path(cx).map_or_default(|request_path| {
+            self.project
+                .read(cx)
+                .project_config_store()
+                .read(cx)
+                .inherited_settings_for_path(&request_path)
+        })
+    }
+
     fn response(&self) -> Option<Entity<Response>> {
         self.response.clone()
     }
@@ -1350,6 +1370,20 @@ impl RequestEditor {
         }
     }
 
+    fn set_request_setting(
+        &mut self,
+        setting: RequestSetting,
+        value: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if let RequestEditorState::Ready(request) = &mut self.request
+            && setting.value(&request.http.settings) != value
+        {
+            setting.set_value(&mut request.http.settings, value);
+            self.mark_edited(cx);
+        }
+    }
+
     fn set_body_type(
         &mut self,
         body_type: Option<RequestBodyType>,
@@ -1477,6 +1511,17 @@ impl RequestEditor {
                     .map(|(_, auth)| auth.clone())
             }),
         };
+        let inherited_settings = self.inherited_request_settings(cx);
+        let send_cookies = request
+            .http
+            .settings
+            .send_cookies
+            .unwrap_or(inherited_settings.send_cookies.value);
+        let store_cookies = request
+            .http
+            .settings
+            .store_cookies
+            .unwrap_or(inherited_settings.store_cookies.value);
         let authorization = match request_auth {
             Some(RequestAuth::Basic { username, password }) => {
                 let username = project::substitute_variables_in_str(&username, &variables);
@@ -1666,19 +1711,23 @@ impl RequestEditor {
             let mut redirect_count = 0;
             let send_result: anyhow::Result<http::Response<AsyncBody>> = loop {
                 let mut headers = request_headers.clone();
-                let request_cookies = cookie_store.read_with(cx, |cookie_store, _| {
-                    let request_cookie_names = headers
-                        .iter()
-                        .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
-                        .flat_map(|(_, value)| value.split(';'))
-                        .filter_map(|cookie| Some(cookie.split_once('=')?.0.trim()))
-                        .collect::<Vec<_>>();
-                    cookie_store
-                        .request_cookies(&request_url)
-                        .filter(|(name, _)| !request_cookie_names.contains(name))
-                        .map(|(name, value)| format!("{name}={value}"))
-                        .collect::<Vec<_>>()
-                });
+                let request_cookies = if send_cookies {
+                    cookie_store.read_with(cx, |cookie_store, _| {
+                        let request_cookie_names = headers
+                            .iter()
+                            .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+                            .flat_map(|(_, value)| value.split(';'))
+                            .filter_map(|cookie| Some(cookie.split_once('=')?.0.trim()))
+                            .collect::<Vec<_>>();
+                        cookie_store
+                            .request_cookies(&request_url)
+                            .filter(|(name, _)| !request_cookie_names.contains(name))
+                            .map(|(name, value)| format!("{name}={value}"))
+                            .collect::<Vec<_>>()
+                    })
+                } else {
+                    Vec::new()
+                };
                 if !request_cookies.is_empty() {
                     let request_cookies = request_cookies.join("; ");
                     match headers
@@ -1748,17 +1797,19 @@ impl RequestEditor {
                     Err(error) => break Err(error),
                 };
 
-                cookie_store.update(cx, |cookie_store, cx| {
-                    cookie_store.store_response_cookies(
-                        received
-                            .headers()
-                            .get_all(http::header::SET_COOKIE)
-                            .iter()
-                            .map(|header| String::from_utf8_lossy(header.as_bytes())),
-                        &request_url,
-                        cx,
-                    );
-                });
+                if store_cookies {
+                    cookie_store.update(cx, |cookie_store, cx| {
+                        cookie_store.store_response_cookies(
+                            received
+                                .headers()
+                                .get_all(http::header::SET_COOKIE)
+                                .iter()
+                                .map(|header| String::from_utf8_lossy(header.as_bytes())),
+                            &request_url,
+                            cx,
+                        );
+                    });
+                }
 
                 let status_code = received.status();
                 if !matches!(
@@ -2152,12 +2203,22 @@ impl RequestEditor {
                     {
                         request.http.form_url_encoded.as_slice()
                     }
-                    RequestEditorTab::Authorization | RequestEditorTab::Body => &[],
+                    RequestEditorTab::Authorization
+                    | RequestEditorTab::Body
+                    | RequestEditorTab::Settings => &[],
                 };
-                let count = rows
-                    .iter()
-                    .filter(|row| !row.disabled && !row.is_empty(cx))
-                    .count();
+                let count = match tab {
+                    RequestEditorTab::Settings => RequestSetting::iter()
+                        .filter(|setting| setting.value(&request.http.settings).is_some())
+                        .count(),
+                    RequestEditorTab::Parameters
+                    | RequestEditorTab::Authorization
+                    | RequestEditorTab::Headers
+                    | RequestEditorTab::Body => rows
+                        .iter()
+                        .filter(|row| !row.disabled && !row.is_empty(cx))
+                        .count(),
+                };
 
                 gpui::div()
                     .id(id.clone())
@@ -2271,6 +2332,12 @@ impl RequestEditor {
                 "Body".into(),
                 RequestEditorTab::Body,
             ))
+            .child(render_tab(
+                ElementId::Name("settings-tab".into()),
+                active_tab == RequestEditorTab::Settings,
+                "Settings".into(),
+                RequestEditorTab::Settings,
+            ))
             .when_some(
                 auth_type_dropdown.or(body_type_dropdown),
                 |this, type_dropdown| {
@@ -2296,6 +2363,7 @@ impl RequestEditor {
                 self.render_kv_section(&request.http.headers, RequestKvKind::Header, window, cx)
             }
             RequestEditorTab::Body => self.render_body(request, window, cx),
+            RequestEditorTab::Settings => self.render_settings(request, cx),
         }
     }
 
@@ -2535,8 +2603,8 @@ impl RequestEditor {
                             }
                         };
                         let source = match scope {
-                            RequestAuthScope::Project => ("project".to_string(), None),
-                            RequestAuthScope::Folder(folder) => (
+                            RequestScope::Project => ("project".to_string(), None),
+                            RequestScope::Folder(folder) => (
                                 folder.display(self.path_style(cx)).to_string(),
                                 Some(folder.as_unix_str().to_string()),
                             ),
@@ -2562,11 +2630,10 @@ impl RequestEditor {
                             .color(Color::Muted)
                             .on_click(move |_, window, cx| {
                                 window.dispatch_action(
-                                    Box::new(
-                                        actions::project_config_editor::OpenAuthorizationSettings {
-                                            folder: folder.clone(),
-                                        },
-                                    ),
+                                    Box::new(OpenSettingsAt {
+                                        folder: folder.clone(),
+                                        tab: ProjectConfigEditorTab::Authorization,
+                                    }),
                                     cx,
                                 );
                             }),
@@ -2584,6 +2651,155 @@ impl RequestEditor {
             .min_h_0()
             .bg(theme_colors.panel_background)
             .child(auth)
+            .into_any_element()
+    }
+
+    fn render_settings(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
+        let panel_background = cx.theme().colors().panel_background;
+        let inherited_settings = self.inherited_request_settings(cx);
+
+        gpui::div()
+            .id("settings")
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .bg(panel_background)
+            .child(
+                gpui::div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .px_3()
+                    .py_3()
+                    .gap_3()
+                    .children(
+                        RequestSetting::iter()
+                            .map(|setting| {
+                                let (id, reset_id) = match setting {
+                                    RequestSetting::SendCookies => {
+                                        ("send-cookies", "send-cookies-reset")
+                                    }
+                                    RequestSetting::StoreCookies => {
+                                        ("store-cookies", "store-cookies-reset")
+                                    }
+                                };
+                                let value = setting.value(&request.http.settings);
+                                let inherited = inherited_settings.resolved_setting(setting);
+                                let checked = value.unwrap_or(inherited.value);
+                                let is_inherited = value.is_none() && inherited.scope.is_some();
+                                let source = match (value, &inherited.scope) {
+                                    (Some(_), _) => Some(
+                                        IconButton::new(reset_id, IconAsset::Undo)
+                                            .shape(IconButtonShape::Square)
+                                            .icon_color(Color::Muted)
+                                            .size(ButtonSize::None)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text("Reset"))
+                                            .on_click(cx.listener(
+                                                move |request_editor, _, _, cx| {
+                                                    request_editor
+                                                        .set_request_setting(setting, None, cx);
+                                                },
+                                            ))
+                                            .into_any_element(),
+                                    ),
+                                    (None, Some(scope)) => {
+                                        let (source, folder) = match scope {
+                                            RequestScope::Project => {
+                                                ("project".to_string(), None)
+                                            }
+                                            RequestScope::Folder(folder) => (
+                                                folder.display(self.path_style(cx)).to_string(),
+                                                Some(folder.as_unix_str().to_string()),
+                                            ),
+                                        };
+                                        Some(
+                                            gpui::div()
+                                                .flex()
+                                                .items_baseline()
+                                                .gap_1()
+                                                .opacity(0.7)
+                                                .child(
+                                                    Text::new("Inherited from")
+                                                        .size(TextSize::Small)
+                                                        .color(Color::Muted),
+                                                )
+                                                .child(
+                                                    Link::new(source)
+                                                        .text_size(TextSize::Small)
+                                                        .color(Color::Muted)
+                                                        .on_click(move |_, window, cx| {
+                                                            window.dispatch_action(
+                                                                Box::new(OpenSettingsAt {
+                                                                    folder: folder.clone(),
+                                                                    tab: ProjectConfigEditorTab::Settings,
+                                                                }),
+                                                                cx,
+                                                            );
+                                                        }),
+                                                )
+                                                .into_any_element(),
+                                        )
+                                    }
+                                    (None, None) => None,
+                                };
+
+                                gpui::div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        gpui::div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .child(
+                                                gpui::div()
+                                                    .flex()
+                                                    .map(|this| {
+                                                        if is_inherited {
+                                                            this.items_baseline()
+                                                        } else {
+                                                            this.items_center()
+                                                        }
+                                                    })
+                                                    .gap_2()
+                                                    .child(
+                                                        Text::new(setting.display_name())
+                                                            .color(Color::Default),
+                                                    )
+                                                    .children(source),
+                                            )
+                                            .child(
+                                                Text::new(setting.description())
+                                                    .size(TextSize::Small)
+                                                    .color(Color::Muted),
+                                            ),
+                                    )
+                                    .child(
+                                        Checkbox::new(id, ToggleState::from(checked)).on_click(
+                                            cx.listener(
+                                                move |request_editor,
+                                                      toggle_state: &ToggleState,
+                                                      _,
+                                                      cx| {
+                                                    request_editor.set_request_setting(
+                                                        setting,
+                                                        Some(toggle_state.selected()),
+                                                        cx,
+                                                    );
+                                                },
+                                            ),
+                                        ),
+                                    )
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -5082,6 +5298,7 @@ mod tests {
                         },
                     ],
                 }),
+                settings: None,
             },
         };
 

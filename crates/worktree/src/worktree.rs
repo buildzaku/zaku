@@ -11,7 +11,8 @@ pub use project_config::{
 pub use request::{
     RequestAuth, RequestAuthType, RequestFile, RequestFileBody, RequestFileBodyType,
     RequestFileFormField, RequestFileHeader, RequestFileHttp, RequestFileMeta, RequestFileParam,
-    RequestFileState, is_request_path, parse_request_file, request_method_short_name,
+    RequestFileState, RequestSetting, RequestSettings, is_request_path, parse_request_file,
+    request_method_short_name,
 };
 pub use settings::WorktreeId;
 
