@@ -407,6 +407,8 @@ pub struct ProjectConfigEditor {
     saved_auth: Option<RequestAuth>,
     saved_settings: RequestSettings,
     variables_scroll_handle: ScrollHandle,
+    auth_scroll_handle: ScrollHandle,
+    settings_scroll_handle: ScrollHandle,
     _buffer_subscription: Subscription,
     _project_config_store_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -494,6 +496,8 @@ impl ProjectConfigEditor {
             saved_auth,
             saved_settings,
             variables_scroll_handle: ScrollHandle::new(),
+            auth_scroll_handle: ScrollHandle::new(),
+            settings_scroll_handle: ScrollHandle::new(),
             _buffer_subscription: buffer_subscription,
             _project_config_store_subscription: project_config_store_subscription,
             _theme_subscription: theme_subscription,
@@ -1294,7 +1298,12 @@ impl ProjectConfigEditor {
             .into_any_element()
     }
 
-    fn render_auth(&self, auth_fields: &AuthFields, cx: &mut Context<Self>) -> AnyElement {
+    fn render_auth(
+        &self,
+        auth_fields: &AuthFields,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let fields = match auth_fields.auth_type {
             Some(RequestAuthType::Basic) => Some([
                 ("Username", &auth_fields.basic_auth.username, None),
@@ -1428,23 +1437,9 @@ impl ProjectConfigEditor {
                 })
         };
 
-        gpui::div()
-            .id("authorization")
-            .flex()
-            .flex_col()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .child(auth)
-            .into_any_element()
-    }
-
-    fn render_settings(&self, settings: &RequestSettings, cx: &mut Context<Self>) -> AnyElement {
-        let is_folder = self.buffer.read(cx).file_type() == ConfigFileType::Folder;
-        let inherited_settings = self.inherited_folder_settings(cx);
+        let theme_colors = cx.theme().colors();
 
         gpui::div()
-            .id("settings")
             .flex()
             .flex_col()
             .w_full()
@@ -1452,9 +1447,55 @@ impl ProjectConfigEditor {
             .min_h_0()
             .child(
                 gpui::div()
+                    .id("authorization")
                     .flex()
                     .flex_col()
-                    .w_full()
+                    .track_scroll(&self.auth_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .child(auth),
+            )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("authorization-scrollbar")
+                    .tracked_scroll_handle(&self.auth_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        theme_colors.scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
+            )
+            .into_any_element()
+    }
+
+    fn render_settings(
+        &self,
+        settings: &RequestSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scrollbar_track_background = cx.theme().colors().scrollbar_track_background;
+        let is_folder = self.buffer.read(cx).file_type() == ConfigFileType::Folder;
+        let inherited_settings = self.inherited_folder_settings(cx);
+
+        gpui::div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .child(
+                gpui::div()
+                    .id("settings")
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.settings_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
                     .px_3()
                     .py_3()
                     .gap_3()
@@ -1590,6 +1631,18 @@ impl ProjectConfigEditor {
                             .collect::<Vec<_>>(),
                     ),
             )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("settings-scrollbar")
+                    .tracked_scroll_handle(&self.settings_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
+            )
             .into_any_element()
     }
 
@@ -1606,10 +1659,10 @@ impl ProjectConfigEditor {
         });
         let content = match (auth_fields, settings, self.active_tab) {
             (Some(auth_fields), _, ProjectConfigEditorTab::Authorization) => {
-                self.render_auth(auth_fields, cx)
+                self.render_auth(auth_fields, window, cx)
             }
             (_, Some(settings), ProjectConfigEditorTab::Settings) => {
-                self.render_settings(settings, cx)
+                self.render_settings(settings, window, cx)
             }
             (_, _, ProjectConfigEditorTab::Variables)
             | (None, _, ProjectConfigEditorTab::Authorization)

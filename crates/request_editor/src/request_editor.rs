@@ -902,8 +902,10 @@ pub struct RequestEditor {
     request_task: Task<()>,
     http_client: Arc<dyn HttpClient>,
     params_scroll_handle: ScrollHandle,
+    auth_scroll_handle: ScrollHandle,
     headers_scroll_handle: ScrollHandle,
     form_url_encoded_scroll_handle: ScrollHandle,
+    settings_scroll_handle: ScrollHandle,
     input_subscriptions: Vec<Subscription>,
     body_subscription: Option<Subscription>,
     response_subscription: Option<Subscription>,
@@ -1015,8 +1017,10 @@ impl RequestEditor {
             request_task: Task::ready(()),
             http_client: AppState::global(cx).client.http_client(),
             params_scroll_handle: ScrollHandle::new(),
+            auth_scroll_handle: ScrollHandle::new(),
             headers_scroll_handle: ScrollHandle::new(),
             form_url_encoded_scroll_handle: ScrollHandle::new(),
+            settings_scroll_handle: ScrollHandle::new(),
             input_subscriptions,
             body_subscription,
             response_subscription: None,
@@ -2358,12 +2362,12 @@ impl RequestEditor {
             RequestEditorTab::Parameters => {
                 self.render_kv_section(&request.http.params, RequestKvKind::Param, window, cx)
             }
-            RequestEditorTab::Authorization => self.render_auth(request, cx),
+            RequestEditorTab::Authorization => self.render_auth(request, window, cx),
             RequestEditorTab::Headers => {
                 self.render_kv_section(&request.http.headers, RequestKvKind::Header, window, cx)
             }
             RequestEditorTab::Body => self.render_body(request, window, cx),
-            RequestEditorTab::Settings => self.render_settings(request, cx),
+            RequestEditorTab::Settings => self.render_settings(request, window, cx),
         }
     }
 
@@ -2517,7 +2521,12 @@ impl RequestEditor {
             .into_any_element()
     }
 
-    fn render_auth(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
+    fn render_auth(
+        &self,
+        request: &Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let fields = match request.http.auth_type {
             Some(RequestAuthType::Basic) => Some([
                 ("Username", &request.http.basic_auth.username, None),
@@ -2643,23 +2652,50 @@ impl RequestEditor {
         let theme_colors = cx.theme().colors();
 
         gpui::div()
-            .id("authorization")
             .flex()
             .flex_col()
             .w_full()
             .flex_1()
             .min_h_0()
             .bg(theme_colors.panel_background)
-            .child(auth)
+            .child(
+                gpui::div()
+                    .id("authorization")
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.auth_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .child(auth),
+            )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("authorization-scrollbar")
+                    .tracked_scroll_handle(&self.auth_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        theme_colors.scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
+            )
             .into_any_element()
     }
 
-    fn render_settings(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
-        let panel_background = cx.theme().colors().panel_background;
+    fn render_settings(
+        &self,
+        request: &Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme_colors = cx.theme().colors();
+        let panel_background = theme_colors.panel_background;
+        let scrollbar_track_background = theme_colors.scrollbar_track_background;
         let inherited_settings = self.inherited_request_settings(cx);
 
         gpui::div()
-            .id("settings")
             .flex()
             .flex_col()
             .w_full()
@@ -2668,9 +2704,13 @@ impl RequestEditor {
             .bg(panel_background)
             .child(
                 gpui::div()
+                    .id("settings")
                     .flex()
                     .flex_col()
-                    .w_full()
+                    .track_scroll(&self.settings_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
                     .px_3()
                     .py_3()
                     .gap_3()
@@ -2799,6 +2839,18 @@ impl RequestEditor {
                             })
                             .collect::<Vec<_>>(),
                     ),
+            )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("settings-scrollbar")
+                    .tracked_scroll_handle(&self.settings_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
             )
             .into_any_element()
     }
