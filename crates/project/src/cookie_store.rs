@@ -14,8 +14,6 @@ pub struct CookieStore {
     cookie_jar: CookieJar,
 }
 
-impl EventEmitter<CookieStoreEvent> for CookieStore {}
-
 impl CookieStore {
     pub fn cookies(&self) -> impl Iterator<Item = &Cookie<'static>> {
         self.cookie_jar.iter_unexpired()
@@ -77,3 +75,5 @@ impl CookieStore {
         }
     }
 }
+
+impl EventEmitter<CookieStoreEvent> for CookieStore {}

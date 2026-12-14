@@ -201,6 +201,7 @@ fn main() {
         command_palette::init(cx);
         recent_projects::init(cx);
         project_config_editor::init(cx);
+        cookies_editor::init(cx);
         environment_selector::init(cx);
         git_ui::init(cx);
         let menus = zaku::app_menu(cx);

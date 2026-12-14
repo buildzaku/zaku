@@ -40,6 +40,7 @@ assets = { workspace = true }
 clap = { workspace = true }
 client = { workspace = true }
 command_palette = { workspace = true }
+cookies_editor = { workspace = true }
 crash_diagnostics = { workspace = true }
 db = { workspace = true }
 editor = { workspace = true }

@@ -1,6 +1,6 @@
 use gpui::{
     AnyView, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, ManagedView,
-    MouseButton, Render, Subscription, Window, prelude::*,
+    MouseButton, Pixels, Render, Subscription, Window, prelude::*,
 };
 
 use theme::ActiveTheme;
@@ -20,8 +20,8 @@ pub trait ModalView: ManagedView {
         false
     }
 
-    fn render_bare(&self) -> bool {
-        false
+    fn top_offset(&self, window: &Window) -> Pixels {
+        ui::utils::title_bar_height(window.rem_size()) / 5.0
     }
 }
 
@@ -29,7 +29,7 @@ trait ModalViewHandle {
     fn on_before_dismiss(&mut self, window: &mut Window, cx: &mut App) -> DismissDecision;
     fn view(&self) -> AnyView;
     fn fade_out_background(&self, cx: &mut App) -> bool;
-    fn render_bare(&self, cx: &mut App) -> bool;
+    fn top_offset(&self, window: &Window, cx: &mut App) -> Pixels;
 }
 
 impl<V: ModalView> ModalViewHandle for Entity<V> {
@@ -45,8 +45,8 @@ impl<V: ModalView> ModalViewHandle for Entity<V> {
         self.read(cx).fade_out_background()
     }
 
-    fn render_bare(&self, cx: &mut App) -> bool {
-        self.read(cx).render_bare()
+    fn top_offset(&self, window: &Window, cx: &mut App) -> Pixels {
+        self.read(cx).top_offset(window)
     }
 }
 
@@ -178,10 +178,7 @@ impl Render for ModalLayer {
         let Some(active_modal) = &self.active_modal else {
             return gpui::div().into_any_element();
         };
-
-        if active_modal.modal.render_bare(cx) {
-            return active_modal.modal.view().into_any_element();
-        }
+        let top_offset = active_modal.modal.top_offset(window, cx);
 
         gpui::div()
             .absolute()
@@ -204,7 +201,7 @@ impl Render for ModalLayer {
                     .flex()
                     .flex_col()
                     .h(gpui::px(0.0))
-                    .top(ui::utils::title_bar_height(window.rem_size()) / 5.0)
+                    .top(top_offset)
                     .items_center()
                     .track_focus(&active_modal.focus_handle)
                     .child(

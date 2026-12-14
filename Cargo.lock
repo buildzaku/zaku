@@ -1362,6 +1362,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cookies_editor"
+version = "0.0.0"
+dependencies = [
+ "actions",
+ "anyhow",
+ "cookie",
+ "cookie_store",
+ "db",
+ "editor",
+ "gpui",
+ "jiff",
+ "log",
+ "project",
+ "ui",
+ "url",
+ "util 0.0.0",
+ "workspace",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9012,6 +9032,7 @@ dependencies = [
  "app_version",
  "client",
  "db",
+ "fs",
  "futures",
  "gpui",
  "hex",
@@ -9019,6 +9040,7 @@ dependencies = [
  "log",
  "metadata",
  "parking_lot",
+ "project",
  "serde",
  "serde_json",
  "settings",
@@ -9026,6 +9048,7 @@ dependencies = [
  "smol",
  "telemetry",
  "tempfile",
+ "theme",
  "ui",
  "util 0.0.0",
  "which",
@@ -10402,6 +10425,7 @@ dependencies = [
  "clap",
  "client",
  "command_palette",
+ "cookies_editor",
  "crash_diagnostics",
  "db",
  "editor",

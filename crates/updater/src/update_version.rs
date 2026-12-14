@@ -9,6 +9,7 @@ use app_version::AppVersion;
 use metadata::{ZAKU_NAME, ZAKU_REPOSITORY};
 use ui::{Text, Tooltip, UpdateButton};
 use workspace::{
+    Workspace,
     notifications::{
         NotificationId, show_app_notification, simple_message_notification::MessageNotification,
     },
@@ -25,7 +26,7 @@ struct ManualUpdateCheck {
     has_started: bool,
 }
 
-pub(crate) struct UpdateVersion {
+pub struct UpdateVersion {
     status: UpdateStatus,
     update_check_type: UpdateCheckType,
     dismissed_status: Option<UpdateStatus>,
@@ -33,36 +34,57 @@ pub(crate) struct UpdateVersion {
 }
 
 impl UpdateVersion {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        if let Some(updater) = Updater::get(cx) {
-            cx.observe_in(&updater, window, |this, updater, window, cx| {
-                let updater = updater.read(cx);
-                this.update_status(
-                    updater.status(),
-                    updater.update_check_type(),
-                    updater.dismissed_status(),
-                    &updater.current_version(),
-                    window,
-                    cx,
-                );
-            })
-            .detach();
+    pub fn new(
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Entity<Self> {
+        let update_version = cx.new(|cx: &mut Context<Self>| {
+            if let Some(updater) = Updater::get(cx) {
+                cx.observe_in(&updater, window, |this, updater, window, cx| {
+                    let updater = updater.read(cx);
+                    this.update_status(
+                        updater.status(),
+                        updater.update_check_type(),
+                        updater.dismissed_status(),
+                        &updater.current_version(),
+                        window,
+                        cx,
+                    );
+                })
+                .detach();
 
-            let updater = updater.read(cx);
-            Self {
-                status: updater.status(),
-                update_check_type: updater.update_check_type(),
-                dismissed_status: updater.dismissed_status(),
-                manual_check: None,
+                let updater = updater.read(cx);
+                Self {
+                    status: updater.status(),
+                    update_check_type: updater.update_check_type(),
+                    dismissed_status: updater.dismissed_status(),
+                    manual_check: None,
+                }
+            } else {
+                Self {
+                    status: UpdateStatus::Idle,
+                    update_check_type: UpdateCheckType::Automatic,
+                    dismissed_status: None,
+                    manual_check: None,
+                }
             }
-        } else {
-            Self {
-                status: UpdateStatus::Idle,
-                update_check_type: UpdateCheckType::Automatic,
-                dismissed_status: None,
-                manual_check: None,
+        });
+        workspace.register_action({
+            let update_version = update_version.clone();
+            move |_, action, window, cx| {
+                crate::check_for_updates(action, &update_version, window, cx);
             }
-        }
+        });
+        workspace.register_action({
+            let update_version = update_version.clone();
+            move |_, _: &actions::updater::SimulateUpdateAvailable, _, cx| {
+                update_version.update(cx, |update_version, cx| {
+                    update_version.update_simulation(cx);
+                });
+            }
+        });
+        update_version
     }
 
     pub(crate) fn update_simulation(&mut self, cx: &mut Context<Self>) {
@@ -317,7 +339,11 @@ mod tests {
     use std::path::PathBuf;
 
     use client::Client;
+    use fs::TempFs;
     use http_client::FakeHttpClient;
+    use project::Project;
+    use theme::LoadThemes;
+    use workspace::{AppState, Root};
 
     use crate::PlatformReleaseInstaller;
 
@@ -343,8 +369,15 @@ mod tests {
 
     #[gpui::test]
     fn test_manual_check_with_multiple_windows(cx: &mut TestAppContext) {
+        cx.update(settings::init);
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        cx.update(|cx| {
+            theme::init(LoadThemes::JustBase, cx);
+            workspace::init(app_state.clone(), cx);
+        });
+        let project = cx.new(|cx| Project::new(temp_fs.clone(), app_state.languages.clone(), cx));
         let updater = cx.new(|cx| {
-            settings::init(cx);
             metadata::init_test("26.1".parse().unwrap(), cx);
             let client = Client::test_new(
                 FakeHttpClient::create(|_| async { panic!("http client should not be used") }),
@@ -361,16 +394,24 @@ mod tests {
         });
         cx.set_global(crate::GlobalUpdater(Some(updater.clone())));
 
-        let window1 = cx.add_window(|_, _| Empty);
-        let window2 = cx.add_window(|_, _| Empty);
+        let window1 = cx.add_window(|window, cx| {
+            Root::new(cx.new(|cx| Workspace::test_new(project.clone(), window, cx)))
+        });
+        let window2 = cx.add_window(|window, cx| {
+            Root::new(cx.new(|cx| Workspace::test_new(project.clone(), window, cx)))
+        });
         let update_version1 = window1
-            .update(cx, |_, window, cx| {
-                cx.new(|cx| UpdateVersion::new(window, cx))
+            .update(cx, |root, window, cx| {
+                root.workspace().update(cx, |workspace, cx| {
+                    UpdateVersion::new(workspace, window, cx)
+                })
             })
             .unwrap();
         let update_version2 = window2
-            .update(cx, |_, window, cx| {
-                cx.new(|cx| UpdateVersion::new(window, cx))
+            .update(cx, |root, window, cx| {
+                root.workspace().update(cx, |workspace, cx| {
+                    UpdateVersion::new(workspace, window, cx)
+                })
             })
             .unwrap();
 

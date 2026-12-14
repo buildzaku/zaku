@@ -96,6 +96,8 @@ gpui::actions!(
         HideOthers,
         /// Minimize the current window.
         Minimize,
+        /// Open the cookies editor.
+        OpenCookies,
         /// Open the settings JSON file.
         OpenSettingsFile,
         /// Open the keymap JSON file.

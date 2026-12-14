@@ -57,6 +57,15 @@ pub struct ResolvedRequestSettings {
     pub store_cookies: ResolvedSetting<bool>,
 }
 
+impl ResolvedRequestSettings {
+    pub fn resolved_setting(&self, setting: RequestSetting) -> &ResolvedSetting<bool> {
+        match setting {
+            RequestSetting::SendCookies => &self.send_cookies,
+            RequestSetting::StoreCookies => &self.store_cookies,
+        }
+    }
+}
+
 impl Default for ResolvedRequestSettings {
     fn default() -> Self {
         Self {
@@ -68,15 +77,6 @@ impl Default for ResolvedRequestSettings {
                 value: true,
                 scope: None,
             },
-        }
-    }
-}
-
-impl ResolvedRequestSettings {
-    pub fn resolved_setting(&self, setting: RequestSetting) -> &ResolvedSetting<bool> {
-        match setting {
-            RequestSetting::SendCookies => &self.send_cookies,
-            RequestSetting::StoreCookies => &self.store_cookies,
         }
     }
 }

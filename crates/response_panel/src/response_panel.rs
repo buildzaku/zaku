@@ -1468,7 +1468,7 @@ impl Render for ResponsePanel {
                 .items_center()
                 .justify_center()
                 .child(
-                    Text::new("No response available")
+                    Text::new("No response available in this context.")
                         .size(TextSize::Small)
                         .color(Color::Muted),
                 )

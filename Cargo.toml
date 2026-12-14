@@ -8,6 +8,7 @@ members = [
   "crates/collections",
   "crates/command_palette",
   "crates/command_palette_hooks",
+  "crates/cookies_editor",
   "crates/crash_diagnostics",
   "crates/db",
   "crates/editor",
@@ -269,6 +270,7 @@ client = { path = "crates/client" }
 collections = { path = "crates/collections" }
 command_palette = { path = "crates/command_palette" }
 command_palette_hooks = { path = "crates/command_palette_hooks" }
+cookies_editor = { path = "crates/cookies_editor" }
 crash_diagnostics = { path = "crates/crash_diagnostics" }
 db = { path = "crates/db" }
 editor = { path = "crates/editor" }
