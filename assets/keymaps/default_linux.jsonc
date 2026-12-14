@@ -153,6 +153,13 @@
     }
   },
   {
+    "context": "CookiesEditor",
+    "bindings": {
+      "ctrl-f": "search::FocusSearch",
+      "ctrl-n": "cookies_editor::OpenAddCookieModal"
+    }
+  },
+  {
     "context": "ResponsePanel",
     "bindings": {
       "ctrl-enter": "workspace::SendRequest"

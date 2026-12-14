@@ -1,5 +1,6 @@
 pub mod branch_picker;
 pub mod command_palette;
+pub mod cookies_editor;
 pub mod editor;
 pub mod environment_selector;
 pub mod git;
@@ -10,6 +11,7 @@ pub mod project_panel;
 pub mod projects;
 pub mod recent_projects;
 pub mod response_panel;
+pub mod search;
 pub mod text;
 pub mod theme;
 pub mod updater;

@@ -146,6 +146,14 @@
     }
   },
   {
+    "context": "CookiesEditor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "ctrl-f": "search::FocusSearch",
+      "ctrl-n": "cookies_editor::OpenAddCookieModal"
+    }
+  },
+  {
     "context": "ResponsePanel",
     "use_key_equivalents": true,
     "bindings": {

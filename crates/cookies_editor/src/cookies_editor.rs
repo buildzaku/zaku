@@ -19,8 +19,8 @@ use ui::{
     ActiveTheme, Banner, Button, ButtonCommon, ButtonLike, ButtonSize, ButtonVariant, Checkbox,
     Clickable, Color, ContextMenu, Disableable, Divider, DividerColor, DropdownMenu,
     DropdownVariant, FixedWidth, Headline, HeadlineSize, Icon, IconAsset, IconButton, IconPosition,
-    IconSize, ScrollAxes, Scrollbars, Severity, StyledExt, Text, TextCommon, TextSize, ToggleState,
-    Tooltip, TrackLayout, WithScrollbar,
+    IconSize, KeyBinding, ScrollAxes, Scrollbars, Severity, StyledExt, Text, TextCommon, TextSize,
+    ToggleState, Tooltip, TrackLayout, WithScrollbar,
 };
 use workspace::{
     Item, ItemId, ModalView, SerializableItem, Workspace, WorkspaceId, delete_unloaded_items,
@@ -412,6 +412,25 @@ impl CookiesEditor {
         }
     }
 
+    fn focus_search(
+        &mut self,
+        _: &actions::search::FocusSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .filter_editor
+            .focus_handle(cx)
+            .contains_focused(window, cx)
+        {
+            self.filter_editor.update(cx, |editor, cx| {
+                editor.select_all(&actions::editor::SelectAll, window, cx);
+            });
+        } else {
+            window.focus(&self.filter_editor.focus_handle(cx), cx);
+        }
+    }
+
     fn save_cookie(
         &self,
         cookie_key: Option<&CookieKey>,
@@ -686,6 +705,17 @@ impl Render for CookiesEditor {
         gpui::div()
             .key_context("CookiesEditor")
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::focus_search))
+            .on_action(cx.listener(
+                move |cookies_editor,
+                      _: &actions::cookies_editor::OpenAddCookieModal,
+                      window,
+                      cx| {
+                    if has_project {
+                        cookies_editor.open_cookie_editor_modal(None, None, window, cx);
+                    }
+                },
+            ))
             .flex()
             .flex_col()
             .size_full()
@@ -705,6 +735,14 @@ impl Render for CookiesEditor {
                     .child(self::input_box(&self.filter_editor, cx))
                     .child(
                         self::add_cookie_button("add-cookie", None, ButtonSize::Large, cx)
+                            .key_binding(
+                                KeyBinding::for_action_in(
+                                    &actions::cookies_editor::OpenAddCookieModal,
+                                    &self.focus_handle,
+                                    cx,
+                                )
+                                .size(ui::rems_from_px(12.0_f32)),
+                            )
                             .disabled(!has_project),
                     ),
             )
