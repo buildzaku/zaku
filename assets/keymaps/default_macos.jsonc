@@ -55,7 +55,8 @@
       "cmd-shift-e": "project_panel::ToggleFocus",
       "cmd-shift-v": "variables_panel::ToggleFocus",
       "cmd-shift-r": "response_panel::ToggleFocus",
-      "cmd-k cmd-e": "environment_selector::Toggle"
+      "cmd-k cmd-e": "environment_selector::Toggle",
+      "cmd-k cmd-c": "zaku::OpenCookies"
     }
   },
   {
