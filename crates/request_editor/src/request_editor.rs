@@ -5575,7 +5575,7 @@ mod tests {
             Some(true)
         );
 
-        let button_bounds = cx.debug_bounds("BUTTON-store-cookies-reset").unwrap();
+        let button_bounds = cx.debug_bounds("ICON_BUTTON-store-cookies-reset").unwrap();
         cx.simulate_click(button_bounds.center(), Modifiers::default());
         workspace
             .update_in(cx, |workspace, window, cx| {

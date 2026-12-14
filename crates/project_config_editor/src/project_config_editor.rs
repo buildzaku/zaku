@@ -2353,7 +2353,7 @@ mod tests {
 
         let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
         cx.simulate_click(tab_bounds.center(), Modifiers::default());
-        let button_bounds = cx.debug_bounds("BUTTON-store-cookies-reset").unwrap();
+        let button_bounds = cx.debug_bounds("ICON_BUTTON-store-cookies-reset").unwrap();
         cx.simulate_click(button_bounds.center(), Modifiers::default());
 
         foo_editor.read_with(cx, |editor, cx| {
