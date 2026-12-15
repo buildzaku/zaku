@@ -21,10 +21,10 @@ anyhow = { workspace = true }
 collections = { workspace = true }
 futures = { workspace = true }
 gpui = { workspace = true }
+gpui_sum_tree = { workspace = true }
 log = { workspace = true }
 path = { workspace = true }
 serde = { workspace = true }
-sum_tree = { workspace = true }
 util = { workspace = true }
 
 [dev-dependencies]

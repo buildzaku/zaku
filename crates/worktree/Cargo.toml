@@ -28,6 +28,7 @@ fs = { workspace = true }
 futures = { workspace = true }
 git = { workspace = true }
 gpui = { workspace = true }
+gpui_sum_tree = { workspace = true }
 ignore = { workspace = true }
 language = { workspace = true }
 log = { workspace = true }
@@ -37,7 +38,6 @@ settings = { workspace = true }
 smallvec = { workspace = true }
 smol = { workspace = true }
 strum = { workspace = true }
-sum_tree = { workspace = true }
 tokio = { workspace = true }
 tombi-cache = { workspace = true }
 tombi-config = { workspace = true }

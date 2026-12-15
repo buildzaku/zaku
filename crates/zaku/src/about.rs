@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, Pixels, Size, Subscription,
-    Tiling, Window, WindowBounds, prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, Global, Image, ImageFormat, Pixels, Size,
+    Subscription, Tiling, Window, WindowBounds, prelude::*,
 };
 use std::sync::Arc;
 
@@ -15,6 +15,10 @@ use ui::{
 
 const MIN_WINDOW_SIZE: Size<Pixels> = gpui::size(gpui::px(300.0), gpui::px(440.0));
 
+struct PendingAboutWindow;
+
+impl Global for PendingAboutWindow {}
+
 struct AboutWindow {
     title_bar: Entity<PlatformTitleBar>,
     focus_handle: FocusHandle,
@@ -25,7 +29,7 @@ struct AboutWindow {
 impl AboutWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app_icon = Arc::new(Image::from_bytes(
-            ImageFormat::Png,
+            ImageFormat::PNG,
             include_bytes!("../resources/app-icon-no-padding.png").to_vec(),
         ));
         let settings_subscription =
@@ -190,6 +194,10 @@ pub(crate) fn open_window(cx: &mut App) {
         }
         return;
     }
+    if cx.has_global::<PendingAboutWindow>() {
+        return;
+    }
+    cx.set_global(PendingAboutWindow);
 
     let display = cx.active_display();
     let display_id = display.as_ref().map(|display| display.id());
@@ -205,13 +213,21 @@ pub(crate) fn open_window(cx: &mut App) {
     window_options.is_resizable = false;
     window_options.is_minimizable = false;
 
-    if let Err(error) = cx.open_window(window_options, |window, cx| {
+    let open_window = cx.open_window(window_options, |window, cx| {
         let about_window = cx.new(|cx| AboutWindow::new(window, cx));
         let focus_handle = about_window.read(cx).focus_handle.clone();
         window.activate_window();
         focus_handle.focus(window, cx);
         about_window
-    }) {
-        log::error!("Failed to open about window: {error}");
-    }
+    });
+    cx.spawn(async move |cx| {
+        let result = open_window.await;
+        cx.update(|cx| {
+            cx.remove_global::<PendingAboutWindow>();
+        });
+        if let Err(error) = result {
+            log::error!("Failed to open about window: {error}");
+        }
+    })
+    .detach();
 }

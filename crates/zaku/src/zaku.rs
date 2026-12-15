@@ -562,7 +562,8 @@ pub async fn restore_or_create_workspace(
                             Root::new(workspace)
                         })
                     })
-                })?;
+                })
+                .await?;
             }
         }
 
@@ -576,7 +577,8 @@ pub async fn restore_or_create_workspace(
         cx.open_window(window_options, move |window, cx| {
             cx.new(|cx| Root::new(Workspace::create(workspace_id, app_state, window, cx)))
         })
-    })?;
+    })
+    .await?;
 
     Ok(())
 }

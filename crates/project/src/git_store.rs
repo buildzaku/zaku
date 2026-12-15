@@ -10,8 +10,8 @@ use futures::{
 use gpui::{
     App, AppContext, AsyncApp, Context, Entity, EventEmitter, SharedString, Subscription, Task,
 };
+use gpui_sum_tree::{Bias, Edit, SumTree};
 use std::{mem, ops, path::Path, sync::Arc};
-use sum_tree::{Bias, Edit, SumTree};
 
 use collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use fs::Fs;
@@ -39,7 +39,7 @@ pub struct StatusEntry {
     pub status: FileStatus,
 }
 
-impl sum_tree::Item for StatusEntry {
+impl gpui_sum_tree::Item for StatusEntry {
     type Summary = PathSummary<GitSummary>;
 
     fn summary(&self, (): ()) -> Self::Summary {
@@ -50,7 +50,7 @@ impl sum_tree::Item for StatusEntry {
     }
 }
 
-impl sum_tree::KeyedItem for StatusEntry {
+impl gpui_sum_tree::KeyedItem for StatusEntry {
     type Key = PathKey;
 
     fn key(&self) -> Self::Key {

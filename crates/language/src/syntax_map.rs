@@ -1,4 +1,5 @@
 use anyhow::anyhow;
+use gpui_sum_tree::{Dimensions, Item, SumTree, Summary};
 #[cfg(debug_assertions)]
 use std::cmp::Ordering;
 use std::{
@@ -9,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 use streaming_iterator::StreamingIterator;
-use sum_tree::{Dimensions, Item, SumTree, Summary};
 use text::{Anchor, BufferId, Point, Rope, ToOffset, ToPoint};
 use tree_sitter::{Node, ParseOptions, Query, QueryCapture, QueryCaptures, QueryCursor, Tree};
 

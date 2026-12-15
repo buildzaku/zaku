@@ -1,9 +1,9 @@
-use gpui::{FontFeatures, FontStyle, FontWeight, Pixels, SharedString};
-use std::sync::Arc;
+use gpui::{FontFeatureTag, FontFeatures, FontStyle, FontWeight, Pixels, SharedString};
 
 use settings_content::{
     FontFamilyName, FontFeaturesContent, FontSize, FontStyleContent, FontWeightContent,
 };
+use util::ResultExt;
 
 pub trait IntoGpui {
     type Output;
@@ -51,7 +51,11 @@ impl IntoGpui for FontFeaturesContent {
     type Output = FontFeatures;
 
     fn into_gpui(self) -> Self::Output {
-        FontFeatures(Arc::new(self.0.into_iter().collect()))
+        FontFeatures::new(
+            self.0
+                .into_iter()
+                .filter_map(|(tag, value)| Some((tag.parse::<FontFeatureTag>().log_err()?, value))),
+        )
     }
 }
 

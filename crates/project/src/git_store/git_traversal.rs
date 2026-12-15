@@ -1,5 +1,5 @@
+use gpui_sum_tree::{Bias, Cursor};
 use std::{collections::BTreeMap, ops::Deref, path::Path};
-use sum_tree::{Bias, Cursor};
 
 use collections::HashMap;
 use git::{repository::RepoPath, status::GitSummary};

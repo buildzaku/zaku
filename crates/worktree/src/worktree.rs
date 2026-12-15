@@ -21,15 +21,18 @@ use anyhow::{Context as AnyhowContext, anyhow};
 use async_lock::Mutex;
 #[cfg(feature = "test")]
 use futures::future::LocalBoxFuture;
-use futures::{FutureExt, Stream, StreamExt};
+use futures::{FutureExt, Stream, StreamExt, future::join_all};
 #[cfg(feature = "test")]
 use gpui::TestAppContext;
 use gpui::{
     App, AppContext, AsyncApp, BackgroundExecutor, Context, Entity, EventEmitter, Priority, Task,
 };
+use gpui_sum_tree::{
+    Bias, ContextLessSummary, Dimension, Dimensions, Edit, SeekTarget, SumTree, TreeMap,
+};
 use serde::Serialize;
 use smallvec::{SmallVec, smallvec};
-use smol::channel;
+use smol::channel::{self, TrySendError};
 use std::{
     cmp::Ordering,
     ffi::OsStr,
@@ -43,9 +46,6 @@ use std::{
     },
     task::Poll,
     time::Duration,
-};
-use sum_tree::{
-    Bias, ContextLessSummary, Dimension, Dimensions, Edit, SeekTarget, SumTree, TreeMap,
 };
 use tokio::sync::{oneshot, watch};
 use tombi_config::{LineWidth, TomlVersion, format::FormatRules};
@@ -566,7 +566,7 @@ impl Worktree {
             let fs_case_sensitive = fs.is_case_sensitive().await;
 
             let mut background_scanner = BackgroundScanner {
-                state: Mutex::new(BackgroundScannerState {
+                state: Arc::new(Mutex::new(BackgroundScannerState {
                     prev_snapshot: snapshot.snapshot.clone(),
                     snapshot,
                     scanned_dirs: HashSet::default(),
@@ -575,7 +575,7 @@ impl Worktree {
                     removed_entries: HashMap::default(),
                     changed_paths: Vec::default(),
                     scanning_enabled,
-                }),
+                })),
                 fs,
                 fs_case_sensitive,
                 watcher,
@@ -1181,7 +1181,7 @@ impl Entry {
     }
 }
 
-impl sum_tree::Item for Entry {
+impl gpui_sum_tree::Item for Entry {
     type Summary = EntrySummary;
 
     fn summary(&self, (): ()) -> Self::Summary {
@@ -1193,7 +1193,7 @@ impl sum_tree::Item for Entry {
     }
 }
 
-impl sum_tree::KeyedItem for Entry {
+impl gpui_sum_tree::KeyedItem for Entry {
     type Key = PathKey;
 
     fn key(&self) -> Self::Key {
@@ -1256,7 +1256,7 @@ pub struct PathSummary<S> {
     pub item_summary: S,
 }
 
-impl<S: sum_tree::Summary> sum_tree::Summary for PathSummary<S> {
+impl<S: gpui_sum_tree::Summary> gpui_sum_tree::Summary for PathSummary<S> {
     type Context<'a> = S::Context<'a>;
 
     fn zero(cx: Self::Context<'_>) -> Self {
@@ -1272,7 +1272,7 @@ impl<S: sum_tree::Summary> sum_tree::Summary for PathSummary<S> {
     }
 }
 
-impl<'a, S: sum_tree::Summary> Dimension<'a, PathSummary<S>> for PathProgress<'a> {
+impl<'a, S: gpui_sum_tree::Summary> Dimension<'a, PathSummary<S>> for PathProgress<'a> {
     fn zero(_: S::Context<'_>) -> Self {
         Self {
             max_path: RelPath::empty(),
@@ -1598,7 +1598,7 @@ impl<'a> Dimension<'a, EntrySummary> for PathKey {
     }
 }
 
-impl<'a, S: sum_tree::Summary> Dimension<'a, PathSummary<S>> for PathKey {
+impl<'a, S: gpui_sum_tree::Summary> Dimension<'a, PathSummary<S>> for PathKey {
     fn zero(_: S::Context<'_>) -> Self {
         PathKey::default()
     }
@@ -1614,7 +1614,7 @@ struct PathEntry {
     path: Arc<RelPath>,
 }
 
-impl sum_tree::Item for PathEntry {
+impl gpui_sum_tree::Item for PathEntry {
     type Summary = PathEntrySummary;
 
     fn summary(&self, (): ()) -> Self::Summary {
@@ -1622,7 +1622,7 @@ impl sum_tree::Item for PathEntry {
     }
 }
 
-impl sum_tree::KeyedItem for PathEntry {
+impl gpui_sum_tree::KeyedItem for PathEntry {
     type Key = ProjectEntryId;
 
     fn key(&self) -> Self::Key {
@@ -1669,8 +1669,9 @@ enum ScanState {
     RootDeleted,
 }
 
+#[derive(Clone)]
 struct BackgroundScanner {
-    state: Mutex<BackgroundScannerState>,
+    state: Arc<Mutex<BackgroundScannerState>>,
     fs: Arc<dyn Fs>,
     fs_case_sensitive: bool,
     watcher: Arc<dyn FsWatcher>,
@@ -2353,59 +2354,57 @@ impl BackgroundScanner {
             return;
         }
 
-        let progress_update_count = AtomicUsize::new(0);
-        self.executor
-            .scoped_priority(Priority::Low, |scope| {
-                for _ in 0..self.executor.num_cpus() {
-                    scope.spawn(async {
-                        let mut last_progress_update_count = 0;
-                        let progress_update_timer =
-                            self.progress_timer(enable_progress_updates).fuse();
-                        futures::pin_mut!(progress_update_timer);
+        let progress_update_count = Arc::new(AtomicUsize::new(0));
+        let workers = (0..self.executor.num_cpus()).map(|_| {
+            let scanner = self.clone();
+            let scan_jobs_rx = scan_jobs_rx.clone();
+            let progress_update_count = progress_update_count.clone();
+            self.executor.spawn_with_priority(Priority::Low, async move {
+                let mut last_progress_update_count = 0;
+                let progress_update_timer = scanner.progress_timer(enable_progress_updates).fuse();
+                futures::pin_mut!(progress_update_timer);
 
-                        loop {
-                            futures::select_biased! {
-                                request = self.next_scan_request().fuse() => {
-                                    let Ok(request) = request else { break };
-                                    if !self.process_scan_request(request, true).await {
-                                        return;
-                                    }
-                                }
-                                () = progress_update_timer => {
-                                    match progress_update_count.compare_exchange(
-                                        last_progress_update_count,
-                                        last_progress_update_count + 1,
-                                        SeqCst,
-                                        SeqCst
-                                    ) {
-                                        Ok(_) => {
-                                            last_progress_update_count += 1;
-                                            self.send_status_update(true, SmallVec::new(), &[])
-                                                .await;
-                                        }
-                                        Err(count) => {
-                                            last_progress_update_count = count;
-                                        }
-                                    }
-                                    progress_update_timer
-                                        .set(self.progress_timer(enable_progress_updates).fuse());
-                                }
-                                job = scan_jobs_rx.recv().fuse() => {
-                                    let Ok(job) = job else { break };
-                                    if let Err(error) = self.scan_dir(&job).await
-                                        && job.path.is_empty() {
-                                            log::error!(
-                                                "Error scanning directory {}: {error:#}",
-                                                job.abs_path.display()
-                                            );
-                                        }
-                                }
+                loop {
+                    futures::select_biased! {
+                        request = scanner.next_scan_request().fuse() => {
+                            let Ok(request) = request else { break };
+                            if !scanner.process_scan_request(request, true).await {
+                                return;
                             }
                         }
-                    });
+                        () = progress_update_timer => {
+                            match progress_update_count.compare_exchange(
+                                last_progress_update_count,
+                                last_progress_update_count + 1,
+                                SeqCst,
+                                SeqCst
+                            ) {
+                                Ok(_) => {
+                                    last_progress_update_count += 1;
+                                    scanner.send_status_update(true, SmallVec::new(), &[]).await;
+                                }
+                                Err(count) => {
+                                    last_progress_update_count = count;
+                                }
+                            }
+                            progress_update_timer
+                                .set(scanner.progress_timer(enable_progress_updates).fuse());
+                        }
+                        job = scan_jobs_rx.recv().fuse() => {
+                            let Ok(job) = job else { break };
+                            if let Err(error) = scanner.scan_dir(&job).await
+                                && job.path.is_empty() {
+                                    log::error!(
+                                        "Error scanning directory {}: {error:#}",
+                                        job.abs_path.display()
+                                    );
+                                }
+                        }
+                    }
                 }
             })
-            .await;
+        });
+        join_all(workers).await;
     }
 
     async fn scan_dir(&self, job: &ScanJob) -> anyhow::Result<()> {
@@ -2616,7 +2615,7 @@ impl BackgroundScanner {
         abs_paths: Vec<PathBuf>,
         scan_queue_tx: Option<channel::Sender<ScanJob>>,
     ) {
-        let metadata = futures::future::join_all(
+        let metadata = join_all(
             abs_paths
                 .iter()
                 .map(|abs_path| async move {
@@ -2756,32 +2755,33 @@ impl BackgroundScanner {
         }
         drop(ignore_queue_tx);
 
-        self.executor
-            .scoped(|scope| {
-                for _ in 0..self.executor.num_cpus() {
-                    scope.spawn(async {
-                        loop {
-                            futures::select_biased! {
-                                request = self.next_scan_request().fuse() => {
-                                    let Ok(request) = request else {
-                                        break;
-                                    };
-                                    if !self.process_scan_request(request, true).await {
-                                        return;
-                                    }
-                                }
-                                job = ignore_queue_rx.recv().fuse() => {
-                                    let Ok(job) = job else {
-                                        break;
-                                    };
-                                    self.update_ignore_status(job, &prev_snapshot).await;
-                                }
+        let prev_snapshot = Arc::new(prev_snapshot);
+        let workers = (0..self.executor.num_cpus()).map(|_| {
+            let scanner = self.clone();
+            let ignore_queue_rx = ignore_queue_rx.clone();
+            let prev_snapshot = prev_snapshot.clone();
+            self.executor.spawn(async move {
+                loop {
+                    futures::select_biased! {
+                        request = scanner.next_scan_request().fuse() => {
+                            let Ok(request) = request else {
+                                break;
+                            };
+                            if !scanner.process_scan_request(request, true).await {
+                                return;
                             }
                         }
-                    });
+                        job = ignore_queue_rx.recv().fuse() => {
+                            let Ok(job) = job else {
+                                break;
+                            };
+                            scanner.update_ignore_status(job, &prev_snapshot).await;
+                        }
+                    }
                 }
             })
-            .await;
+        });
+        join_all(workers).await;
     }
 
     async fn ignores_needing_update(&self) -> Vec<Arc<Path>> {
@@ -3014,16 +3014,19 @@ impl BackgroundScannerState {
 
         if !ancestor_inodes.contains(&entry.inode) {
             ancestor_inodes.insert(entry.inode);
-            scan_job_tx
-                .try_send(ScanJob {
-                    abs_path,
-                    path,
-                    ignore_stack,
-                    scan_queue: scan_job_tx.clone(),
-                    ancestor_inodes,
-                    is_external: entry.is_external,
-                })
-                .expect("scan job channel is unbounded");
+            let job = ScanJob {
+                abs_path,
+                path,
+                ignore_stack,
+                scan_queue: scan_job_tx.clone(),
+                ancestor_inodes,
+                is_external: entry.is_external,
+            };
+            // Cancelling a scan can drop the receiver while an ignore worker is still running.
+            match scan_job_tx.try_send(job) {
+                Err(TrySendError::Closed(_)) => {}
+                result => result.expect("scan job channel is unbounded"),
+            }
         }
     }
 
@@ -3330,7 +3333,7 @@ impl<'a> Dimension<'a, EntrySummary> for TraversalProgress<'a> {
     }
 }
 
-impl<'a, S: sum_tree::Summary> Dimension<'a, PathSummary<S>> for TraversalProgress<'a> {
+impl<'a, S: gpui_sum_tree::Summary> Dimension<'a, PathSummary<S>> for TraversalProgress<'a> {
     fn zero(_: S::Context<'_>) -> Self {
         Self::default()
     }
@@ -3353,7 +3356,7 @@ impl Default for TraversalProgress<'_> {
 #[derive(Debug)]
 pub struct Traversal<'a> {
     snapshot: &'a Snapshot,
-    cursor: sum_tree::Cursor<'a, 'static, Entry, TraversalProgress<'a>>,
+    cursor: gpui_sum_tree::Cursor<'a, 'static, Entry, TraversalProgress<'a>>,
     include_files: bool,
     include_dirs: bool,
 }
@@ -3477,13 +3480,15 @@ impl<'a> SeekTarget<'a, EntrySummary, TraversalProgress<'a>> for PathTarget<'_> 
     }
 }
 
-impl<'a, S: sum_tree::Summary> SeekTarget<'a, PathSummary<S>, PathProgress<'a>> for PathTarget<'_> {
+impl<'a, S: gpui_sum_tree::Summary> SeekTarget<'a, PathSummary<S>, PathProgress<'a>>
+    for PathTarget<'_>
+{
     fn cmp(&self, cursor_location: &PathProgress<'a>, _: S::Context<'_>) -> Ordering {
         self.cmp_path(cursor_location.max_path)
     }
 }
 
-impl<'a, S: sum_tree::Summary> SeekTarget<'a, PathSummary<S>, TraversalProgress<'a>>
+impl<'a, S: gpui_sum_tree::Summary> SeekTarget<'a, PathSummary<S>, TraversalProgress<'a>>
     for PathTarget<'_>
 {
     fn cmp(&self, cursor_location: &TraversalProgress<'a>, _: S::Context<'_>) -> Ordering {
@@ -3585,12 +3590,12 @@ pub async fn to_pretty_toml(value: &impl Serialize) -> anyhow::Result<String> {
         }),
     };
     let schema_store = SchemaStore::new_with_options(tombi_schema_store::Options {
-        strict: None,
         offline: Some(true),
         cache: Some(tombi_cache::Options {
             no_cache: Some(true),
             cache_ttl: None,
         }),
+        ..Default::default()
     });
 
     Ok(
@@ -3862,4 +3867,94 @@ fn build_diff(
     }
 
     changes.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use fs::TempFs;
+    use futures::channel::mpsc;
+    use gpui::TestAppContext;
+    use indoc::indoc;
+    use path::rel_path;
+    use serde_json::json;
+
+    #[gpui::test]
+    async fn test_ignore_worker_after_scan_queue_closed(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        temp_fs.insert_tree(
+            "project",
+            json!({
+                ".gitignore": indoc! {"
+                    ignored/
+                "},
+                "ignored": {
+                    "req1.toml": "",
+                },
+            }),
+        );
+
+        let worktree = Worktree::new(
+            temp_fs.path().join("project"),
+            true,
+            temp_fs.clone(),
+            Arc::new(AtomicUsize::new(1)),
+            true,
+            WorktreeId::from_usize(1),
+            &mut cx.to_async(),
+        )
+        .await
+        .unwrap();
+
+        cx.update(|cx| worktree.read(cx).scan_complete()).await;
+
+        let scanner = worktree.update(cx, |worktree, cx| {
+            worktree.background_scanner_tasks.clear();
+            BackgroundScanner {
+                state: Arc::new(Mutex::new(BackgroundScannerState {
+                    snapshot: worktree.snapshot.clone(),
+                    prev_snapshot: worktree.snapshot.snapshot.clone(),
+                    scanned_dirs: HashSet::default(),
+                    path_prefixes_to_scan: HashSet::default(),
+                    paths_to_scan: HashSet::default(),
+                    removed_entries: HashMap::default(),
+                    changed_paths: Vec::new(),
+                    scanning_enabled: true,
+                })),
+                fs: worktree.fs.clone(),
+                fs_case_sensitive: worktree.fs_case_sensitive,
+                watcher: Arc::new(NullWatcher),
+                next_entry_id: worktree.next_entry_id.clone(),
+                status_updates_tx: mpsc::unbounded().0,
+                executor: cx.background_executor().clone(),
+                scan_requests_rx: channel::unbounded().1,
+                path_prefixes_to_scan_rx: channel::unbounded().1,
+                phase: BackgroundScannerPhase::Events,
+                is_file_worktree: false,
+            }
+        });
+
+        let mut snapshot = scanner.state.lock().await.snapshot.clone();
+        let ignored = snapshot.entry_for_path(rel_path("ignored")).unwrap();
+        assert!(ignored.is_ignored && ignored.kind.is_unloaded());
+        snapshot.ignores_by_parent_abs_path.clear();
+
+        let (scan_queue, scans) = channel::unbounded();
+        drop(scans);
+        let (ignore_queue, _ignores) = channel::unbounded();
+        scanner
+            .update_ignore_status(
+                UpdateIgnoreStatusJob {
+                    abs_path: snapshot.abs_path.as_path().into(),
+                    ignore_stack: IgnoreStack::none(),
+                    ignore_queue,
+                    scan_queue,
+                },
+                &snapshot,
+            )
+            .await;
+    }
 }

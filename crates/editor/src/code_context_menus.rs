@@ -43,7 +43,7 @@ pub struct CompletionsMenu {
     pub(crate) initial_query: Option<Arc<String>>,
     pub(crate) buffer: Entity<Buffer>,
     pub completions: Rc<RefCell<Box<[Completion]>>>,
-    match_candidates: Arc<[(Option<text::Anchor>, Vec<StringMatchCandidate>)]>,
+    match_candidates: Arc<[(Option<text::Anchor>, Arc<Vec<StringMatchCandidate>>)]>,
     pub entries: Rc<RefCell<Box<[StringMatch]>>>,
     pub selected_item: usize,
     filter_task: Task<()>,
@@ -71,6 +71,7 @@ impl CompletionsMenu {
                     .and_then(|completion| completion.match_start)
             })
             .into_iter()
+            .map(|(start, candidates)| (start, Arc::new(candidates)))
             .collect();
 
         Self {
@@ -440,12 +441,12 @@ impl CompletionsMenu {
             for (query, match_candidates) in queries_and_candidates {
                 let smart_case = query.chars().any(|character| character.is_uppercase());
                 let filter_matches = fuzzy::match_strings(
-                    match_candidates,
+                    match_candidates.clone(),
                     &query,
                     smart_case,
                     false,
                     1000,
-                    &cancel_filter,
+                    cancel_filter.clone(),
                     background_executor.clone(),
                 )
                 .await;
@@ -598,7 +599,7 @@ mod tests {
         completions: &[Completion],
         cx: &mut TestAppContext,
     ) -> Vec<StringMatch> {
-        let candidates: Arc<[StringMatchCandidate]> = completions
+        let candidates = completions
             .iter()
             .enumerate()
             .map(|(id, completion)| StringMatchCandidate::new(id, completion.filter_text()))
@@ -606,12 +607,12 @@ mod tests {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         let background_executor = cx.executor();
         let matches = fuzzy::match_strings(
-            &candidates,
+            Arc::new(candidates),
             query,
             query.chars().any(|character| character.is_uppercase()),
             false,
             100,
-            &cancel_flag,
+            cancel_flag,
             background_executor,
         )
         .await;
