@@ -237,21 +237,27 @@ fn parse_expires(expires: &str) -> anyhow::Result<Option<Timestamp>> {
     if expires.is_empty() || expires.eq_ignore_ascii_case("session") {
         return Ok(None);
     }
-    if let Ok(timestamp) = expires.parse::<Timestamp>() {
-        return Ok(Some(timestamp));
-    }
-    if let Ok(date_time) = expires.parse::<DateTime>() {
-        return Ok(Some(
-            date_time.to_zoned_datetime(TimeZone::system())?.timestamp(),
-        ));
-    }
-
-    let Ok(span) = expires.parse::<Span>() else {
-        anyhow::bail!(
-            "invalid expiry {expires:?}, use a date like 2027-12-14T07:08:04Z or a duration like 7d"
-        );
+    let timestamp = if let Ok(timestamp) = expires.parse::<Timestamp>() {
+        Some(timestamp)
+    } else if let Ok(date_time) = expires.parse::<DateTime>() {
+        date_time
+            .to_zoned_datetime(TimeZone::system())
+            .ok()
+            .as_ref()
+            .map(ZonedDateTime::timestamp)
+    } else if let Ok(span) = expires.parse::<Span>() {
+        ZonedDateTime::now()
+            .checked_add(span)
+            .ok()
+            .as_ref()
+            .map(ZonedDateTime::timestamp)
+    } else {
+        None
     };
-    Ok(Some(ZonedDateTime::now().checked_add(span)?.timestamp()))
+    let Some(timestamp) = timestamp else {
+        anyhow::bail!("invalid expiry {expires:?}, use an ISO 8601 date or a duration like 7d");
+    };
+    Ok(Some(timestamp))
 }
 
 struct CookieChip {
@@ -1562,8 +1568,24 @@ mod tests {
             assert_eq!(
                 modal.error,
                 Some(
-                    r#"Invalid expiry "tomorrow", use a date like 2027-12-14T07:08:04Z or a duration like 7d"#
+                    r#"Invalid expiry "tomorrow", use an ISO 8601 date or a duration like 7d"#
                         .into()
+                )
+            );
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.expires.update(cx, |editor, cx| {
+                editor.set_text("9000y", window, cx);
+            });
+        });
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert_eq!(
+                modal.error,
+                Some(
+                    r#"Invalid expiry "9000y", use an ISO 8601 date or a duration like 7d"#.into()
                 )
             );
         });
