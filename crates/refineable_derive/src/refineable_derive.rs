@@ -2,8 +2,8 @@ use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::{
-    DeriveInput, Error, Field, FieldsNamed, PredicateType, TraitBound, Type, TypeParamBound,
-    WhereClause, WherePredicate, parse_macro_input, parse_quote,
+    DeriveInput, Error, Field, FieldsNamed, PredicateType, TraitBound, TraitBoundModifiers, Type,
+    TypeParamBound, WhereClause, WherePredicate, parse_macro_input, parse_quote,
     token::{Colon, Where},
 };
 
@@ -101,6 +101,7 @@ pub fn derive_refineable(input: TokenStream) -> TokenStream {
         .iter()
         .map(|wrapped_type| {
             WherePredicate::Type(PredicateType {
+                attrs: Vec::new(),
                 lifetimes: None,
                 bounded_ty: wrapped_type.clone(),
                 colon_token: Colon::default(),
@@ -108,8 +109,9 @@ pub fn derive_refineable(input: TokenStream) -> TokenStream {
                     let mut punctuated = syn::punctuated::Punctuated::new();
                     punctuated.push_value(TypeParamBound::Trait(TraitBound {
                         paren_token: None,
-                        modifier: syn::TraitBoundModifier::None,
                         lifetimes: None,
+                        modifiers: TraitBoundModifiers::default(),
+                        maybe: None,
                         path: parse_quote!(Clone),
                     }));
 

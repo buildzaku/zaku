@@ -153,7 +153,7 @@ pub fn init(cx: &mut App) {
                     );
 
                     cx.spawn_in(window, async move |_, cx| {
-                        let specs = specs.await.to_string();
+                        let specs = specs.await?.to_string();
 
                         cx.update(|_, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(specs.clone()));

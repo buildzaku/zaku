@@ -107,13 +107,14 @@ pub fn with_fallible_options(_args: TokenStream, input: TokenStream) -> TokenStr
 
     fn add_if_option(field: &mut Field) {
         match &field.ty {
-            Type::Path(syn::TypePath { qself: None, path })
-                if path.leading_colon.is_none()
-                    && path.segments.len() == 1
-                    && path
-                        .segments
-                        .first()
-                        .is_some_and(|segment| segment.ident == "Option") => {}
+            Type::Path(syn::TypePath {
+                qself: None, path, ..
+            }) if path.leading_colon.is_none()
+                && path.segments.len() == 1
+                && path
+                    .segments
+                    .first()
+                    .is_some_and(|segment| segment.ident == "Option") => {}
             _ => return,
         }
 
