@@ -72,10 +72,13 @@ pub fn should_install_crash_handler(channel: ReleaseChannel) -> bool {
         || (channel != ReleaseChannel::Dev && MINIDUMP_ENDPOINT.is_some())
 }
 
-pub fn os_name() -> String {
+pub fn os_name(
+    #[cfg(target_os = "linux")] cx: &App,
+    #[cfg(any(target_os = "macos", target_os = "windows"))] _: &App,
+) -> String {
     #[cfg(target_os = "linux")]
     {
-        format!("Linux {}", gpui::guess_compositor())
+        format!("Linux {}", cx.compositor_name())
     }
 
     #[cfg(target_os = "macos")]
@@ -173,7 +176,7 @@ impl Telemetry {
             log_file: None,
             first_event_at: None,
             max_queue_size: MAX_QUEUE_SIZE,
-            os_name: os_name(),
+            os_name: os_name(cx),
             app_version,
             os_version: None,
         }));
