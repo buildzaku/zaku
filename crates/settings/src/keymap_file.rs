@@ -175,7 +175,7 @@ impl KeymapFile {
         })
     }
 
-    pub fn load_asset(asset_path: &str, cx: &App) -> anyhow::Result<Vec<KeyBinding>> {
+    pub(crate) fn load_asset(asset_path: &str, cx: &App) -> anyhow::Result<Vec<KeyBinding>> {
         match Self::load(asset_str::<SettingsAssets>(asset_path).as_ref(), cx) {
             KeymapLoadResult::Loaded { key_bindings } => Ok(key_bindings),
             KeymapLoadResult::PartiallyLoaded { error_message, .. } => {

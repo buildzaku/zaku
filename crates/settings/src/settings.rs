@@ -88,6 +88,20 @@ pub fn initial_user_settings() -> Cow<'static, str> {
     asset_str::<SettingsAssets>("settings/initial_user.jsonc")
 }
 
+pub fn load_default_keymap(cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    let asset_path = "keymaps/default_linux.jsonc";
+
+    #[cfg(target_os = "macos")]
+    let asset_path = "keymaps/default_macos.jsonc";
+
+    #[cfg(target_os = "windows")]
+    let asset_path = "keymaps/default_windows.jsonc";
+
+    let key_bindings = KeymapFile::load_asset(asset_path, cx).expect("default keymap should load");
+    cx.bind_keys(key_bindings);
+}
+
 pub fn initial_user_keymap() -> Cow<'static, str> {
     asset_str::<SettingsAssets>("keymaps/initial_user.jsonc")
 }

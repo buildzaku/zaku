@@ -31,3 +31,14 @@ ui = { workspace = true }
 url = { workspace = true }
 util = { workspace = true }
 workspace = { workspace = true }
+
+[dev-dependencies]
+editor = { workspace = true, features = ["test"] }
+fs = { workspace = true, features = ["test"] }
+gpui = { workspace = true, features = ["test-support"] }
+project = { workspace = true, features = ["test"] }
+serde_json = { workspace = true }
+settings = { workspace = true, features = ["test"] }
+theme = { workspace = true }
+util_macros = { workspace = true }
+workspace = { workspace = true, features = ["test"] }

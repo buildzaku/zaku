@@ -1,7 +1,7 @@
 mod persistence;
 
 use anyhow::{Context as _, anyhow};
-use cookie::{SameSite, time::OffsetDateTime};
+use cookie::{ParseError, SameSite, time::OffsetDateTime};
 use cookie_store::{Cookie, CookieDomain, CookieExpiration, RawCookie};
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, Div, ElementId, Entity, EventEmitter,
@@ -124,7 +124,33 @@ impl CookieFields {
     }
 
     fn parse_raw(raw: &str, domain: &str) -> anyhow::Result<Self> {
-        let raw_cookie = RawCookie::parse(raw.trim()).context("invalid cookie")?;
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Ok(Self {
+                domain: domain.to_string(),
+                host_only: true,
+                path: "/".to_string(),
+                ..Default::default()
+            });
+        }
+
+        let raw_cookie = RawCookie::parse(raw).context("invalid cookie")?;
+        if [
+            "Expires",
+            "Max-Age",
+            "Domain",
+            "Path",
+            "Secure",
+            "HttpOnly",
+            "SameSite",
+            "Partitioned",
+        ]
+        .iter()
+        .any(|attribute_name| raw_cookie.name().eq_ignore_ascii_case(attribute_name))
+        {
+            return Err(ParseError::MissingPair).context("invalid cookie");
+        }
+
         let expires = match raw_cookie.max_age() {
             Some(max_age) => Some(self::timestamp_from_second(
                 Timestamp::now()
@@ -141,7 +167,7 @@ impl CookieFields {
             value: raw_cookie.value().to_string(),
             domain: raw_cookie.domain().unwrap_or(domain).to_string(),
             host_only: raw_cookie.domain().is_none(),
-            path: raw_cookie.path().unwrap_or("/").to_string(),
+            path: raw_cookie.path().unwrap_or_default().to_string(),
             expires,
             http_only: raw_cookie.http_only().unwrap_or(false),
             secure: raw_cookie.secure().unwrap_or(false),
@@ -152,7 +178,9 @@ impl CookieFields {
     fn raw_cookie(&self) -> RawCookie<'static> {
         let mut raw_cookie = RawCookie::new(self.name.trim().to_string(), self.value.clone());
         let path = self.path.trim();
-        raw_cookie.set_path(if path.is_empty() { "/" } else { path }.to_string());
+        if !path.is_empty() {
+            raw_cookie.set_path(path.to_string());
+        }
         if !self.host_only {
             raw_cookie.set_domain(self.domain.trim().to_string());
         }
@@ -206,7 +234,7 @@ fn format_expires(expires: Timestamp) -> String {
 
 fn parse_expires(expires: &str) -> anyhow::Result<Option<Timestamp>> {
     let expires = expires.trim();
-    if expires.is_empty() {
+    if expires.is_empty() || expires.eq_ignore_ascii_case("session") {
         return Ok(None);
     }
     if let Ok(timestamp) = expires.parse::<Timestamp>() {
@@ -218,11 +246,11 @@ fn parse_expires(expires: &str) -> anyhow::Result<Option<Timestamp>> {
         ));
     }
 
-    let span = expires.parse::<Span>().with_context(|| {
-        format!(
+    let Ok(span) = expires.parse::<Span>() else {
+        anyhow::bail!(
             "invalid expiry {expires:?}, use a date like 2027-12-14T07:08:04Z or a duration like 7d"
-        )
-    })?;
+        );
+    };
     Ok(Some(ZonedDateTime::now().checked_add(span)?.timestamp()))
 }
 
@@ -235,6 +263,18 @@ struct CookieGroup {
     domain: String,
     cookie_count: usize,
     chips: Vec<CookieChip>,
+}
+
+impl CookieGroup {
+    fn cookie_count_label(&self) -> String {
+        match (self.chips.len(), self.cookie_count) {
+            (_, 1) => "1 cookie".to_string(),
+            (visible_count, total_count) if visible_count < total_count => {
+                format!("{visible_count} of {total_count} cookies")
+            }
+            (_, total_count) => format!("{total_count} cookies"),
+        }
+    }
 }
 
 struct CookiesEditor {
@@ -504,13 +544,7 @@ impl CookiesEditor {
             .get(group_index)
             .expect("cookie group should exist");
         let domain = group.domain.clone();
-        let cookie_count = match (group.chips.len(), group.cookie_count) {
-            (_, 1) => "1 cookie".to_string(),
-            (visible_count, total_count) if visible_count < total_count => {
-                format!("{visible_count} of {total_count} cookies")
-            }
-            (_, total_count) => format!("{total_count} cookies"),
-        };
+        let cookie_count = group.cookie_count_label();
         let theme_colors = cx.theme().colors();
         let chips = group
             .chips
@@ -720,54 +754,57 @@ impl Render for CookiesEditor {
             .flex_col()
             .size_full()
             .bg(panel_background)
-            .child(
-                gpui::div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .w_full()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(border)
-                    .bg(panel_tab_bar_background)
-                    .child(self::input_box(&self.filter_editor, cx))
-                    .child(
-                        self::add_cookie_button("add-cookie", None, ButtonSize::Large, cx)
-                            .key_binding(
-                                KeyBinding::for_action_in(
-                                    &actions::cookies_editor::OpenAddCookieModal,
-                                    &self.focus_handle,
-                                    cx,
-                                )
-                                .size(ui::rems_from_px(12.0_f32)),
-                            )
-                            .disabled(!has_project),
-                    ),
-            )
+            .when(has_project, |this| {
+                this.child(
+                    gpui::div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .w_full()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(border)
+                        .bg(panel_tab_bar_background)
+                        .child(self::input_box(&self.filter_editor, cx))
+                        .child(
+                            self::add_cookie_button("add-cookie", None, ButtonSize::Large, cx)
+                                .key_binding(
+                                    KeyBinding::for_action_in(
+                                        &actions::cookies_editor::OpenAddCookieModal,
+                                        &self.focus_handle,
+                                        cx,
+                                    )
+                                    .size(ui::rems_from_px(12.0_f32)),
+                                ),
+                        ),
+                )
+            })
             .child(content)
-            .child(
-                gpui::div()
-                    .flex()
-                    .flex_none()
-                    .justify_end()
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(border)
-                    .bg(panel_tab_bar_background)
-                    .child(
-                        Button::new("clear-all-cookies", "Clear All Cookies")
-                            .variant(ButtonVariant::OutlinedGhost)
-                            .size(ButtonSize::Medium)
-                            .disabled(!has_cookies)
-                            .on_click(cx.listener(|cookies_editor, _, window, cx| {
-                                cookies_editor.clear_cookies(None, window, cx);
-                            })),
-                    ),
-            )
+            .when(has_project, |this| {
+                this.child(
+                    gpui::div()
+                        .flex()
+                        .flex_none()
+                        .justify_end()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(border)
+                        .bg(panel_tab_bar_background)
+                        .child(
+                            Button::new("clear-all-cookies", "Clear All Cookies")
+                                .variant(ButtonVariant::OutlinedGhost)
+                                .size(ButtonSize::Medium)
+                                .disabled(!has_cookies)
+                                .on_click(cx.listener(|cookies_editor, _, window, cx| {
+                                    cookies_editor.clear_cookies(None, window, cx);
+                                })),
+                        ),
+                )
+            })
     }
 }
 
@@ -905,11 +942,13 @@ struct CookieEditorModal {
     path: Entity<Editor>,
     expires: Entity<Editor>,
     raw: Entity<Editor>,
+    raw_from_fields: String,
+    fields_focus_handle: Option<FocusHandle>,
+    raw_focus_handle: Option<FocusHandle>,
     host_only: bool,
     http_only: bool,
     secure: bool,
     same_site: Option<SameSite>,
-    is_domain_prefilled: bool,
     error: Option<SharedString>,
     scroll_handle: ScrollHandle,
     _editor_subscriptions: Vec<Subscription>,
@@ -941,7 +980,6 @@ impl CookieEditorModal {
                 })
             })
             .collect();
-        let is_domain_prefilled = !fields.domain.is_empty();
 
         let mut cookie_editor_modal = Self {
             cookies_editor,
@@ -953,11 +991,13 @@ impl CookieEditorModal {
             path,
             expires,
             raw,
+            raw_from_fields: String::new(),
+            fields_focus_handle: None,
+            raw_focus_handle: None,
             host_only: true,
             http_only: false,
             secure: false,
             same_site: None,
-            is_domain_prefilled,
             error: None,
             scroll_handle: ScrollHandle::new(),
             _editor_subscriptions: editor_subscriptions,
@@ -983,6 +1023,7 @@ impl CookieEditorModal {
         ] {
             editor.update(cx, |editor, cx| editor.set_text(text, window, cx));
         }
+        self.raw_from_fields = raw;
         self.host_only = fields.host_only;
         self.http_only = fields.http_only;
         self.secure = fields.secure;
@@ -991,20 +1032,24 @@ impl CookieEditorModal {
 
     fn fields(&self, cx: &App) -> anyhow::Result<CookieFields> {
         let domain = self.domain.read(cx).text(cx);
-        match self.edit_mode {
-            CookieEditMode::Fields => Ok(CookieFields {
-                name: self.name.read(cx).text(cx),
-                value: self.value.read(cx).text(cx),
-                domain,
-                host_only: self.host_only,
-                path: self.path.read(cx).text(cx),
-                expires: self::parse_expires(&self.expires.read(cx).text(cx))?,
-                http_only: self.http_only,
-                secure: self.secure,
-                same_site: self.same_site,
-            }),
-            CookieEditMode::Raw => CookieFields::parse_raw(&self.raw.read(cx).text(cx), &domain),
+        if self.edit_mode == CookieEditMode::Raw {
+            let raw = self.raw.read(cx).text(cx);
+            if raw != self.raw_from_fields {
+                return CookieFields::parse_raw(&raw, &domain);
+            }
         }
+
+        Ok(CookieFields {
+            name: self.name.read(cx).text(cx),
+            value: self.value.read(cx).text(cx),
+            domain,
+            host_only: self.host_only,
+            path: self.path.read(cx).text(cx),
+            expires: self::parse_expires(&self.expires.read(cx).text(cx))?,
+            http_only: self.http_only,
+            secure: self.secure,
+            same_site: self.same_site,
+        })
     }
 
     fn set_edit_mode(
@@ -1017,25 +1062,31 @@ impl CookieEditorModal {
             return;
         }
 
-        let is_raw_empty =
-            self.edit_mode == CookieEditMode::Raw && self.raw.read(cx).text(cx).trim().is_empty();
-        if !is_raw_empty {
-            match self.fields(cx) {
-                Ok(fields) => self.set_fields(&fields, window, cx),
-                Err(error) => {
-                    self.error = Some(util::capitalize(&format!("{error:#}")).into());
-                    cx.notify();
-                    return;
-                }
+        match self.fields(cx) {
+            Ok(fields) => self.set_fields(&fields, window, cx),
+            Err(error) => {
+                self.error = Some(util::capitalize(&format!("{error:#}")).into());
+                cx.notify();
+                return;
             }
         }
 
+        let focused = window.focused(cx);
+        match self.edit_mode {
+            CookieEditMode::Fields => self.fields_focus_handle = focused,
+            CookieEditMode::Raw => self.raw_focus_handle = focused,
+        }
         self.edit_mode = edit_mode;
         self.error = None;
         self.cookies_editor.update(cx, |cookies_editor, _| {
             cookies_editor.edit_mode = edit_mode;
         });
-        window.focus(&self.focus_handle(cx), cx);
+        let focus_handle = match edit_mode {
+            CookieEditMode::Fields => self.fields_focus_handle.clone(),
+            CookieEditMode::Raw => self.raw_focus_handle.clone(),
+        }
+        .unwrap_or_else(|| self.focus_handle(cx));
+        window.focus(&focus_handle, cx);
         cx.notify();
     }
 
@@ -1191,14 +1242,14 @@ impl EventEmitter<DismissEvent> for CookieEditorModal {}
 
 impl Focusable for CookieEditorModal {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        let (first, second, is_first_prefilled) = match self.edit_mode {
-            CookieEditMode::Fields => (&self.name, &self.value, self.cookie_key.is_some()),
-            CookieEditMode::Raw => (&self.domain, &self.raw, self.is_domain_prefilled),
+        let (first, second) = match self.edit_mode {
+            CookieEditMode::Fields => (&self.name, &self.value),
+            CookieEditMode::Raw => (&self.domain, &self.raw),
         };
-        if is_first_prefilled {
-            second.focus_handle(cx)
-        } else {
+        if first.read(cx).text(cx).trim().is_empty() {
             first.focus_handle(cx)
+        } else {
+            second.focus_handle(cx)
         }
     }
 }
@@ -1381,4 +1432,910 @@ impl Render for CookiesButton {
 
 impl StatusItemView for CookiesButton {
     fn set_active_pane(&mut self, _: &Entity<Pane>, _: &mut Window, _: &mut Context<Self>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    use fs::TempFs;
+    use settings::SettingsStore;
+    use theme::LoadThemes;
+    use util_macros::path;
+    use workspace::{AppState, WorkspaceDb, build_workspace};
+
+    fn init_test(app_state: Arc<AppState>, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let settings_store = SettingsStore::test_new(cx);
+            cx.set_global(settings_store);
+            theme::init(LoadThemes::JustBase, cx);
+            workspace::init(app_state, cx);
+            editor::init(cx);
+            crate::init(cx);
+        });
+    }
+
+    fn cookies_as_strings(project: &Entity<Project>, cx: &mut VisualTestContext) -> Vec<String> {
+        project.read_with(cx, |project, cx| {
+            project
+                .cookie_store()
+                .read(cx)
+                .cookies()
+                .map(|cookie| {
+                    let domain = match &cookie.domain {
+                        CookieDomain::Suffix(domain) => format!(".{domain}"),
+                        domain => String::from(domain),
+                    };
+                    let raw_cookie: &RawCookie = cookie;
+                    format!("{domain}: {raw_cookie}")
+                })
+                .collect()
+        })
+    }
+
+    fn visible_entries_as_strings(
+        cookies_editor: &Entity<CookiesEditor>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        cookies_editor.read_with(cx, |cookies_editor, _| {
+            cookies_editor
+                .groups
+                .iter()
+                .map(|group| {
+                    let domain = &group.domain;
+                    let cookie_count = group.cookie_count_label();
+                    let chips = group
+                        .chips
+                        .iter()
+                        .map(|chip| {
+                            let CookieKey { name, path, .. } = &chip.cookie_key;
+                            if chip.show_path {
+                                format!("{name} {path}")
+                            } else {
+                                name.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{domain} ({cookie_count}): {chips}")
+                })
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    async fn test_add_cookie(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        cx.update(|_, cx| settings::load_default_keymap(cx));
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            open_cookies_editor(workspace, window, cx);
+        });
+        let cookies_editor = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_item_as::<CookiesEditor>(cx).unwrap()
+        });
+
+        cx.simulate_keystrokes("secondary-n");
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Fields);
+            assert!(modal.name.read(cx).is_focused(window));
+        });
+
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert_eq!(modal.error, Some("Name is required".into()));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.name.update(cx, |editor, cx| {
+                editor.set_text("session", window, cx);
+            });
+            modal.value.update(cx, |editor, cx| {
+                editor.set_text("client", window, cx);
+            });
+        });
+        modal.read_with(cx, |modal, _| {
+            assert_eq!(modal.error, None);
+        });
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert_eq!(modal.error, Some("Domain is required".into()));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.domain.update(cx, |editor, cx| {
+                editor.set_text("https://api.zaku.dev", window, cx);
+            });
+            modal.expires.update(cx, |editor, cx| {
+                editor.set_text("tomorrow", window, cx);
+            });
+        });
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert_eq!(
+                modal.error,
+                Some(
+                    r#"Invalid expiry "tomorrow", use a date like 2027-12-14T07:08:04Z or a duration like 7d"#
+                        .into()
+                )
+            );
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.expires.update(cx, |editor, cx| {
+                editor.set_text("2020-01-01T00:00:00Z", window, cx);
+            });
+        });
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert_eq!(modal.error, Some("Expiry must be in the future".into()));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.expires.update(cx, |editor, cx| {
+                editor.set_text("2099-12-31T23:59:59Z", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-http-only").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-secure").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        let button_bounds = cx.debug_bounds("BUTTON-cookie-same-site").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let menu_item_bounds = cx.debug_bounds("MENU_ITEM-Lax").unwrap();
+        cx.simulate_click(menu_item_bounds.center(), Modifiers::default());
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+
+        workspace.update_in(cx, |workspace, _, cx| {
+            assert!(workspace.active_modal::<CookieEditorModal>(cx).is_none());
+        });
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=client; HttpOnly; SameSite=Lax; Secure; Path=/; Expires=Thu, 31 Dec 2099 23:59:59 GMT"
+            ]
+        );
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (1 cookie): session"]
+        );
+
+        cx.simulate_keystrokes("secondary-n");
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        modal.update_in(cx, |modal, window, cx| {
+            window.focus(&modal.value.focus_handle(cx), cx);
+            modal.value.update(cx, |editor, cx| {
+                editor.set_text("dark", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(modal.domain.read(cx).text(cx), "");
+            assert_eq!(modal.raw.read(cx).text(cx), "=dark; Path=/");
+            assert!(modal.domain.read(cx).is_focused(window));
+        });
+
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Fields);
+            assert_eq!(modal.error, None);
+            assert_eq!(modal.name.read(cx).text(cx), "");
+            assert_eq!(modal.value.read(cx).text(cx), "dark");
+            assert!(modal.value.read(cx).is_focused(window));
+        });
+
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert!(modal.domain.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.domain.update(cx, |editor, cx| {
+                editor.set_text("api.zaku.dev", window, cx);
+            });
+            window.focus(&modal.raw.focus_handle(cx), cx);
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("theme", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(
+                modal.error,
+                Some("Invalid cookie: the cookie is missing a name/value pair".into())
+            );
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("Path=/; Secure", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, _| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(
+                modal.error,
+                Some("Invalid cookie: the cookie is missing a name/value pair".into())
+            );
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("theme=dark; Secure", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Fields);
+            assert_eq!(modal.error, None);
+            assert_eq!(modal.name.read(cx).text(cx), "theme");
+            assert_eq!(modal.value.read(cx).text(cx), "dark");
+            assert_eq!(modal.domain.read(cx).text(cx), "api.zaku.dev");
+            assert_eq!(modal.path.read(cx).text(cx), "");
+            assert_eq!(modal.expires.read(cx).text(cx), "");
+            assert!(modal.host_only);
+            assert!(!modal.http_only);
+            assert!(modal.secure);
+            assert_eq!(modal.same_site, None);
+            assert!(modal.value.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.expires.update(cx, |editor, cx| {
+                editor.set_text("Session", window, cx);
+            });
+            window.focus(&modal.path.focus_handle(cx), cx);
+        });
+        let button_bounds = cx.debug_bounds("BUTTON-cookie-same-site").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        // Popover menus defer focus until the second frame.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        assert!(cx.debug_bounds("MENU_ITEM-Lax").is_some());
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(modal.raw.read(cx).text(cx), "theme=dark; Secure");
+            assert!(modal.raw.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Fields);
+            assert_eq!(modal.name.read(cx).text(cx), "");
+            assert_eq!(modal.value.read(cx).text(cx), "");
+            assert_eq!(modal.domain.read(cx).text(cx), "api.zaku.dev");
+            assert_eq!(modal.path.read(cx).text(cx), "/");
+            assert_eq!(modal.expires.read(cx).text(cx), "");
+            assert!(modal.host_only);
+            assert!(!modal.http_only);
+            assert!(!modal.secure);
+            assert_eq!(modal.same_site, None);
+            assert!(modal.path.read(cx).is_focused(window));
+        });
+
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(modal.raw.read(cx).text(cx), "");
+            assert!(modal.raw.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("theme=dark; Secure", window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+
+        workspace.update_in(cx, |workspace, _, cx| {
+            assert!(workspace.active_modal::<CookieEditorModal>(cx).is_none());
+        });
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=client; HttpOnly; SameSite=Lax; Secure; Path=/; Expires=Thu, 31 Dec 2099 23:59:59 GMT",
+                "api.zaku.dev: theme=dark; Secure"
+            ]
+        );
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (2 cookies): session, theme"]
+        );
+
+        let add_button_bounds = cx.debug_bounds("BUTTON-add-domain-cookie-0").unwrap();
+        cx.simulate_click(add_button_bounds.center(), Modifiers::default());
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(modal.domain.read(cx).text(cx), "api.zaku.dev");
+            assert_eq!(modal.raw.read(cx).text(cx), "");
+            assert!(modal.raw.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("lang=en; Path=/", window, cx);
+            });
+        });
+        cx.simulate_keystrokes("enter");
+
+        workspace.update_in(cx, |workspace, _, cx| {
+            assert!(workspace.active_modal::<CookieEditorModal>(cx).is_none());
+        });
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=client; HttpOnly; SameSite=Lax; Secure; Path=/; Expires=Thu, 31 Dec 2099 23:59:59 GMT",
+                "api.zaku.dev: theme=dark; Secure",
+                "api.zaku.dev: lang=en; Path=/"
+            ]
+        );
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (3 cookies): session, theme, lang"]
+        );
+    }
+
+    #[gpui::test]
+    async fn test_edit_cookie(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        project.update(cx, |project, cx| {
+            project.cookie_store().update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(
+                    [
+                        "session=server; Path=/; Secure; HttpOnly",
+                        "lang=en; Path=/",
+                        "theme=dark; Domain=zaku.dev; Path=/",
+                    ],
+                    &Url::parse("https://api.zaku.dev/session").unwrap(),
+                    cx,
+                );
+            });
+        });
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            open_cookies_editor(workspace, window, cx);
+        });
+        let cookies_editor = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_item_as::<CookiesEditor>(cx).unwrap()
+        });
+
+        cookies_editor.update_in(cx, |cookies_editor, window, cx| {
+            cookies_editor.open_cookie_editor_modal(
+                Some(CookieKey {
+                    domain: "api.zaku.dev".to_string(),
+                    path: "/".to_string(),
+                    name: "session".to_string(),
+                }),
+                None,
+                window,
+                cx,
+            );
+        });
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Fields);
+            assert_eq!(modal.name.read(cx).text(cx), "session");
+            assert_eq!(modal.value.read(cx).text(cx), "server");
+            assert_eq!(modal.domain.read(cx).text(cx), "api.zaku.dev");
+            assert_eq!(modal.path.read(cx).text(cx), "/");
+            assert_eq!(modal.expires.read(cx).text(cx), "");
+            assert!(modal.host_only);
+            assert!(modal.http_only);
+            assert!(modal.secure);
+            assert_eq!(modal.same_site, None);
+            assert!(modal.value.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.value.update(cx, |editor, cx| {
+                editor.set_text("client", window, cx);
+            });
+        });
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+
+        workspace.update_in(cx, |workspace, _, cx| {
+            assert!(workspace.active_modal::<CookieEditorModal>(cx).is_none());
+        });
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=client; HttpOnly; Secure; Path=/",
+                "api.zaku.dev: lang=en; Path=/",
+                ".zaku.dev: theme=dark; Path=/; Domain=zaku.dev"
+            ]
+        );
+
+        cookies_editor.update_in(cx, |cookies_editor, window, cx| {
+            cookies_editor.open_cookie_editor_modal(
+                Some(CookieKey {
+                    domain: "api.zaku.dev".to_string(),
+                    path: "/".to_string(),
+                    name: "lang".to_string(),
+                }),
+                None,
+                window,
+                cx,
+            );
+        });
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        modal.update_in(cx, |modal, window, cx| {
+            modal.name.update(cx, |editor, cx| {
+                editor.set_text("session", window, cx);
+            });
+        });
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=en; Path=/",
+                ".zaku.dev: theme=dark; Path=/; Domain=zaku.dev"
+            ]
+        );
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &[
+                "api.zaku.dev (1 cookie): session",
+                "zaku.dev (1 cookie): theme"
+            ]
+        );
+
+        let theme_cookie_key = CookieKey {
+            domain: "zaku.dev".to_string(),
+            path: "/".to_string(),
+            name: "theme".to_string(),
+        };
+        cookies_editor.update_in(cx, |cookies_editor, window, cx| {
+            cookies_editor.open_cookie_editor_modal(
+                Some(theme_cookie_key.clone()),
+                None,
+                window,
+                cx,
+            );
+        });
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.update_in(cx, |modal, window, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(modal.domain.read(cx).text(cx), "zaku.dev");
+            assert_eq!(
+                modal.raw.read(cx).text(cx),
+                "theme=dark; Path=/; Domain=zaku.dev"
+            );
+            assert!(modal.raw.read(cx).is_focused(window));
+        });
+
+        modal.update_in(cx, |modal, window, cx| {
+            modal.raw.update(cx, |editor, cx| {
+                editor.set_text("theme=light; Path=/; Domain=zaku.dev", window, cx);
+            });
+        });
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Fields);
+            assert_eq!(modal.name.read(cx).text(cx), "theme");
+            assert_eq!(modal.value.read(cx).text(cx), "light");
+            assert_eq!(modal.domain.read(cx).text(cx), "zaku.dev");
+            assert_eq!(modal.path.read(cx).text(cx), "/");
+            assert_eq!(modal.expires.read(cx).text(cx), "");
+            assert!(!modal.host_only);
+            assert!(!modal.http_only);
+            assert!(!modal.secure);
+            assert_eq!(modal.same_site, None);
+        });
+
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-cookie-raw").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        modal.read_with(cx, |modal, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(
+                modal.raw.read(cx).text(cx),
+                "theme=light; Path=/; Domain=zaku.dev"
+            );
+        });
+
+        let save_button_bounds = cx.debug_bounds("BUTTON-cookie-editor-save").unwrap();
+        cx.simulate_click(save_button_bounds.center(), Modifiers::default());
+
+        workspace.update_in(cx, |workspace, _, cx| {
+            assert!(workspace.active_modal::<CookieEditorModal>(cx).is_none());
+        });
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=en; Path=/",
+                ".zaku.dev: theme=light; Path=/; Domain=zaku.dev"
+            ]
+        );
+
+        cookies_editor.update_in(cx, |cookies_editor, window, cx| {
+            cookies_editor.open_cookie_editor_modal(Some(theme_cookie_key), None, window, cx);
+        });
+        let modal = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_modal::<CookieEditorModal>(cx).unwrap()
+        });
+        modal.read_with(cx, |modal, cx| {
+            assert!(modal.edit_mode == CookieEditMode::Raw);
+            assert_eq!(
+                modal.raw.read(cx).text(cx),
+                "theme=light; Path=/; Domain=zaku.dev"
+            );
+        });
+    }
+
+    #[gpui::test]
+    async fn test_delete_cookie(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        project.update(cx, |project, cx| {
+            project.cookie_store().update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(
+                    ["session=server; Path=/"],
+                    &Url::parse("https://api.zaku.dev/session").unwrap(),
+                    cx,
+                );
+                cookie_store.store_response_cookies(
+                    ["session=server; Path=/settings"],
+                    &Url::parse("https://api.zaku.dev/settings").unwrap(),
+                    cx,
+                );
+            });
+        });
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            open_cookies_editor(workspace, window, cx);
+        });
+        let cookies_editor = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_item_as::<CookiesEditor>(cx).unwrap()
+        });
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (2 cookies): session /, session /settings"]
+        );
+
+        let delete_button_bounds = cx.debug_bounds("ICON_BUTTON-delete-cookie-1").unwrap();
+        cx.simulate_click(delete_button_bounds.center(), Modifiers::default());
+
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &["api.zaku.dev: session=server; Path=/"]
+        );
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (1 cookie): session"]
+        );
+    }
+
+    #[gpui::test]
+    async fn test_clear_cookies(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        project.update(cx, |project, cx| {
+            project.cookie_store().update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(
+                    ["session=server; Path=/", "lang=en; Path=/"],
+                    &Url::parse("https://api.zaku.dev/session").unwrap(),
+                    cx,
+                );
+                cookie_store.store_response_cookies(
+                    ["lang=en; Path=/"],
+                    &Url::parse("https://zaku.dev/").unwrap(),
+                    cx,
+                );
+                cookie_store.store_response_cookies(
+                    ["theme=dark; Path=/"],
+                    &Url::parse("https://docs.zaku.dev/").unwrap(),
+                    cx,
+                );
+            });
+        });
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            open_cookies_editor(workspace, window, cx);
+        });
+        let cookies_editor = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_item_as::<CookiesEditor>(cx).unwrap()
+        });
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &[
+                "api.zaku.dev (2 cookies): session, lang",
+                "zaku.dev (1 cookie): lang",
+                "docs.zaku.dev (1 cookie): theme"
+            ]
+        );
+
+        let clear_button_bounds = cx.debug_bounds("ICON_BUTTON-clear-domain-0").unwrap();
+        cx.simulate_click(clear_button_bounds.center(), Modifiers::default());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "api.zaku.dev: session=server; Path=/",
+                "api.zaku.dev: lang=en; Path=/",
+                "zaku.dev: lang=en; Path=/",
+                "docs.zaku.dev: theme=dark; Path=/"
+            ]
+        );
+
+        cx.simulate_click(clear_button_bounds.center(), Modifiers::default());
+        cx.simulate_prompt_answer("Clear");
+        cx.run_until_parked();
+
+        assert_eq!(
+            cookies_as_strings(&project, cx),
+            &[
+                "zaku.dev: lang=en; Path=/",
+                "docs.zaku.dev: theme=dark; Path=/"
+            ]
+        );
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &[
+                "zaku.dev (1 cookie): lang",
+                "docs.zaku.dev (1 cookie): theme"
+            ]
+        );
+
+        let clear_button_bounds = cx.debug_bounds("BUTTON-clear-all-cookies").unwrap();
+        cx.simulate_click(clear_button_bounds.center(), Modifiers::default());
+        cx.simulate_prompt_answer("Clear All");
+        cx.run_until_parked();
+
+        assert_eq!(cookies_as_strings(&project, cx), Vec::<String>::new());
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            Vec::<String>::new()
+        );
+        cookies_editor.read_with(cx, |cookies_editor, _| {
+            assert!(!cookies_editor.has_cookies);
+        });
+    }
+
+    #[gpui::test]
+    async fn test_filter_cookies(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        project.update(cx, |project, cx| {
+            project.cookie_store().update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(
+                    ["session=server; Path=/", "lang=en; Path=/"],
+                    &Url::parse("https://api.zaku.dev/session").unwrap(),
+                    cx,
+                );
+                cookie_store.store_response_cookies(
+                    ["lang=en; Path=/"],
+                    &Url::parse("https://zaku.dev/").unwrap(),
+                    cx,
+                );
+            });
+        });
+        let (workspace, cx) = build_workspace(&project, cx);
+
+        cx.update(|_, cx| settings::load_default_keymap(cx));
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            open_cookies_editor(workspace, window, cx);
+        });
+        let cookies_editor = workspace.update_in(cx, |workspace, _, cx| {
+            workspace.active_item_as::<CookiesEditor>(cx).unwrap()
+        });
+
+        cx.simulate_keystrokes("secondary-f");
+        cookies_editor.update_in(cx, |cookies_editor, window, cx| {
+            assert!(cookies_editor.filter_editor.read(cx).is_focused(window));
+        });
+        cx.simulate_input("LANG");
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &[
+                "api.zaku.dev (1 of 2 cookies): lang",
+                "zaku.dev (1 cookie): lang"
+            ]
+        );
+
+        project.update(cx, |project, cx| {
+            project.cookie_store().update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(
+                    ["lang=fr; Path=/"],
+                    &Url::parse("https://docs.zaku.dev/").unwrap(),
+                    cx,
+                );
+                cookie_store.store_response_cookies(
+                    ["token=server; Path=/"],
+                    &Url::parse("https://api.zaku.dev/").unwrap(),
+                    cx,
+                );
+            });
+        });
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &[
+                "api.zaku.dev (1 of 3 cookies): lang",
+                "zaku.dev (1 cookie): lang",
+                "docs.zaku.dev (1 cookie): lang"
+            ]
+        );
+
+        cx.simulate_keystrokes("secondary-f");
+        cx.simulate_input("api");
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (3 cookies): session, lang, token"]
+        );
+
+        cx.simulate_keystrokes("secondary-f");
+        cx.simulate_input("theme");
+        cookies_editor.read_with(cx, |cookies_editor, cx| {
+            assert_eq!(cookies_editor.filter_editor.read(cx).text(cx), "theme");
+            assert!(cookies_editor.has_cookies);
+        });
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            Vec::<String>::new()
+        );
+
+        cx.simulate_keystrokes("secondary-f backspace");
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &[
+                "api.zaku.dev (3 cookies): session, lang, token",
+                "zaku.dev (1 cookie): lang",
+                "docs.zaku.dev (1 cookie): lang"
+            ]
+        );
+    }
+
+    #[gpui::test]
+    async fn test_deserialize(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        project.update(cx, |project, cx| {
+            project.cookie_store().update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(
+                    ["session=server; Path=/"],
+                    &Url::parse("https://api.zaku.dev/session").unwrap(),
+                    cx,
+                );
+            });
+        });
+        let (workspace, cx) = build_workspace(&project, cx);
+        let workspace_db = cx.update(|_, cx| WorkspaceDb::global(cx));
+        let cookies_editor_db = cx.update(|_, cx| CookiesEditorDb::global(cx));
+        let workspace_id = workspace_db.next_id().await.unwrap();
+        let item_id: ItemId = 1;
+
+        cookies_editor_db
+            .save_cookies_editor(item_id, workspace_id)
+            .await
+            .unwrap();
+
+        let weak_workspace = workspace.downgrade();
+        let cookies_editor = workspace
+            .update_in(cx, |_, window, cx| {
+                CookiesEditor::deserialize(
+                    project.clone(),
+                    weak_workspace.clone(),
+                    workspace_id,
+                    item_id,
+                    window,
+                    cx,
+                )
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            visible_entries_as_strings(&cookies_editor, cx),
+            &["api.zaku.dev (1 cookie): session"]
+        );
+    }
 }

@@ -3087,7 +3087,7 @@ mod tests {
     use fs::{Fs, TempFs};
     use http_client::{FakeHttpClient, Response, StatusCode};
     use path::rel_path;
-    use settings::{KeymapFile, SettingsStore};
+    use settings::SettingsStore;
     use theme::LoadThemes;
     use util_macros::path;
     use workspace::{AppState, DockPosition, Item, Root};
@@ -5108,18 +5108,7 @@ mod tests {
             .downcast::<RequestEditor>()
             .unwrap();
 
-        cx.update(|_, cx| {
-            #[cfg(target_os = "linux")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_linux.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "macos")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_macos.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "windows")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_windows.jsonc", cx).unwrap();
-
-            cx.bind_keys(key_bindings);
-        });
+        cx.update(|_, cx| settings::load_default_keymap(cx));
 
         cx.dispatch_action(actions::workspace::SendRequest);
         let response_tx = rx.try_recv().unwrap();
@@ -5259,18 +5248,7 @@ mod tests {
             .downcast::<RequestEditor>()
             .unwrap();
 
-        cx.update(|_, cx| {
-            #[cfg(target_os = "linux")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_linux.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "macos")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_macos.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "windows")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_windows.jsonc", cx).unwrap();
-
-            cx.bind_keys(key_bindings);
-        });
+        cx.update(|_, cx| settings::load_default_keymap(cx));
 
         let (url_editor, body_editor) = request_editor.read_with(cx, |editor, cx| {
             let RequestEditorState::Ready(request) = &editor.request else {
