@@ -1384,12 +1384,14 @@ fn same_site_display_name(same_site: Option<SameSite>) -> &'static str {
 
 pub struct CookiesButton {
     workspace: WeakEntity<Workspace>,
+    is_active: bool,
 }
 
 impl CookiesButton {
     pub fn new(workspace: &Workspace) -> Self {
         Self {
             workspace: workspace.weak_handle(),
+            is_active: false,
         }
     }
 }
@@ -1404,7 +1406,11 @@ impl Render for CookiesButton {
                 Button::new("cookies", "Cookies")
                     .variant(ButtonVariant::Ghost)
                     .text_size(TextSize::Small)
-                    .color(Color::Muted)
+                    .color(if self.is_active {
+                        Color::Selected
+                    } else {
+                        Color::Muted
+                    })
                     .hover_color(Color::Selected)
                     .tooltip(Tooltip::for_action_title(
                         "Open Cookies",
@@ -1423,7 +1429,21 @@ impl Render for CookiesButton {
 }
 
 impl StatusItemView for CookiesButton {
-    fn set_active_pane(&mut self, _: &Entity<Pane>, _: &mut Window, _: &mut Context<Self>) {}
+    fn set_active_pane(
+        &mut self,
+        active_pane: &Entity<Pane>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_active = active_pane
+            .read(cx)
+            .active_item()
+            .is_some_and(|item| item.downcast::<CookiesEditor>().is_some());
+        if self.is_active != is_active {
+            self.is_active = is_active;
+            cx.notify();
+        }
+    }
 }
 
 #[cfg(test)]
