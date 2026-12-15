@@ -1,6 +1,7 @@
 mod items;
 mod persistence;
 
+use anyhow::anyhow;
 use base64::Engine as _;
 use futures::{FutureExt, io::AsyncReadExt};
 use gpui::{
@@ -16,9 +17,10 @@ use std::{
 };
 use strum::IntoEnumIterator;
 
+use actions::project_config_editor::{OpenSettingsAt, ProjectConfigEditorTab};
 use editor::{Editor, EditorEvent, EditorMode, VariableProvider, VariableProviderDelegate};
 use http_client::{
-    AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, Url, http,
+    AsyncBody, Builder, HttpClient, HttpRequestExt, Method, RedirectPolicy, StatusCode, Url, http,
 };
 use input::InputField;
 use language::{Buffer, PLAIN_TEXT};
@@ -27,8 +29,11 @@ use path::PathStyle;
 use project::{
     Project, ProjectPath, RequestAuth, RequestAuthType, RequestBuffer, RequestBufferEvent,
     RequestFile, RequestFileBody, RequestFileBodyType, RequestFileFormField, RequestFileHeader,
-    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, Variable,
-    project_config_store::{ProjectConfigStoreEvent, RequestAuthScope, VariableScope},
+    RequestFileHttp, RequestFileMeta, RequestFileParam, RequestFileState, RequestSetting,
+    RequestSettings, Variable,
+    project_config_store::{
+        ProjectConfigStoreEvent, RequestScope, ResolvedRequestSettings, VariableScope,
+    },
 };
 use response_panel::{
     Response, ResponseCookie, ResponseHeader, ResponsePanel, ResponsePanelTab, ResponseState,
@@ -36,12 +41,15 @@ use response_panel::{
 };
 use theme::{ActiveTheme, GlobalTheme};
 use ui::{
-    Button, ButtonCommon, ButtonSize, ButtonVariant, Clickable, Color, ContextMenu, DropdownMenu,
-    DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton, IconButtonShape,
-    IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes, Scrollbars,
-    StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout, WithScrollbar,
+    Button, ButtonCommon, ButtonSize, ButtonVariant, Checkbox, Clickable, Color, ContextMenu,
+    DropdownMenu, DropdownVariant, DynamicSpacing, FixedWidth, Icon, IconAsset, IconButton,
+    IconButtonShape, IconPosition, IconSize, Indicator, LineHeightStyle, Link, ScrollAxes,
+    Scrollbars, StyledTypography, Text, TextCommon, TextSize, ToggleState, Tooltip, TrackLayout,
+    WithScrollbar,
 };
 use workspace::{AppState, Workspace, WorkspaceEvent, pane::Pane};
+
+const MAX_REDIRECTS: usize = 10;
 
 pub fn init(cx: &mut App) {
     workspace::register_project_item::<RequestEditor>(cx);
@@ -273,6 +281,7 @@ enum RequestEditorTab {
     Authorization,
     Headers,
     Body,
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +308,7 @@ struct RequestHttp {
     body_type: Option<RequestBodyType>,
     body: Option<RequestBody>,
     form_url_encoded: Vec<KeyValueRow>,
+    settings: RequestSettings,
 }
 
 impl RequestHttp {
@@ -493,6 +503,7 @@ impl Request {
             body_type,
             body,
             form_url_encoded,
+            settings: request_file.http.settings.unwrap_or_default(),
         };
         http.url_editor(cx).update(cx, |editor, _| {
             editor.set_completion_provider(Some(variable_provider.clone()));
@@ -581,6 +592,8 @@ impl RequestSnapshot {
                         },
                     })
                 }),
+                settings: (request.http.settings != RequestSettings::default())
+                    .then_some(request.http.settings),
             },
         })
     }
@@ -889,8 +902,10 @@ pub struct RequestEditor {
     request_task: Task<()>,
     http_client: Arc<dyn HttpClient>,
     params_scroll_handle: ScrollHandle,
+    auth_scroll_handle: ScrollHandle,
     headers_scroll_handle: ScrollHandle,
     form_url_encoded_scroll_handle: ScrollHandle,
+    settings_scroll_handle: ScrollHandle,
     input_subscriptions: Vec<Subscription>,
     body_subscription: Option<Subscription>,
     response_subscription: Option<Subscription>,
@@ -1002,8 +1017,10 @@ impl RequestEditor {
             request_task: Task::ready(()),
             http_client: AppState::global(cx).client.http_client(),
             params_scroll_handle: ScrollHandle::new(),
+            auth_scroll_handle: ScrollHandle::new(),
             headers_scroll_handle: ScrollHandle::new(),
             form_url_encoded_scroll_handle: ScrollHandle::new(),
+            settings_scroll_handle: ScrollHandle::new(),
             input_subscriptions,
             body_subscription,
             response_subscription: None,
@@ -1022,6 +1039,16 @@ impl RequestEditor {
 
     fn path_style(&self, cx: &App) -> PathStyle {
         self.project.read(cx).path_style(cx)
+    }
+
+    fn inherited_request_settings(&self, cx: &App) -> ResolvedRequestSettings {
+        self.project_path(cx).map_or_default(|request_path| {
+            self.project
+                .read(cx)
+                .project_config_store()
+                .read(cx)
+                .inherited_settings_for_path(&request_path)
+        })
     }
 
     fn response(&self) -> Option<Entity<Response>> {
@@ -1347,6 +1374,20 @@ impl RequestEditor {
         }
     }
 
+    fn set_request_setting(
+        &mut self,
+        setting: RequestSetting,
+        value: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if let RequestEditorState::Ready(request) = &mut self.request
+            && setting.value(&request.http.settings) != value
+        {
+            setting.set_value(&mut request.http.settings, value);
+            self.mark_edited(cx);
+        }
+    }
+
     fn set_body_type(
         &mut self,
         body_type: Option<RequestBodyType>,
@@ -1474,6 +1515,17 @@ impl RequestEditor {
                     .map(|(_, auth)| auth.clone())
             }),
         };
+        let inherited_settings = self.inherited_request_settings(cx);
+        let send_cookies = request
+            .http
+            .settings
+            .send_cookies
+            .unwrap_or(inherited_settings.send_cookies.value);
+        let store_cookies = request
+            .http
+            .settings
+            .store_cookies
+            .unwrap_or(inherited_settings.store_cookies.value);
         let authorization = match request_auth {
             Some(RequestAuth::Basic { username, password }) => {
                 let username = project::substitute_variables_in_str(&username, &variables);
@@ -1619,6 +1671,7 @@ impl RequestEditor {
 
         let request_started_at = Instant::now();
         let http_client = self.http_client.clone();
+        let cookie_store = self.project.read(cx).cookie_store().clone();
         let languages = AppState::global(cx).languages.clone();
 
         self.request_task = window.spawn(cx, async move |cx| {
@@ -1650,21 +1703,216 @@ impl RequestEditor {
                 }
             }
 
-            let mut builder = Builder::new()
-                .method(request_method)
-                .uri(request_url.as_str())
-                .follow_redirects(RedirectPolicy::FollowAll);
+            let progress_timer = cx
+                .background_executor()
+                .timer(Duration::from_millis(50))
+                .fuse();
+            futures::pin_mut!(progress_timer);
 
-            if !request_headers.is_empty() {
-                for (name, value) in request_headers {
+            let mut request_method = request_method;
+            let mut request_headers = request_headers;
+            let mut request_body = request_body;
+            let mut redirect_count = 0;
+            let send_result: anyhow::Result<http::Response<AsyncBody>> = loop {
+                let mut headers = request_headers.clone();
+                let request_cookies = if send_cookies {
+                    cookie_store.read_with(cx, |cookie_store, _| {
+                        let request_cookie_names = headers
+                            .iter()
+                            .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+                            .flat_map(|(_, value)| value.split(';'))
+                            .filter_map(|cookie| Some(cookie.split_once('=')?.0.trim()))
+                            .collect::<Vec<_>>();
+                        cookie_store
+                            .request_cookies(&request_url)
+                            .filter(|(name, _)| !request_cookie_names.contains(name))
+                            .map(|(name, value)| format!("{name}={value}"))
+                            .collect::<Vec<_>>()
+                    })
+                } else {
+                    Vec::new()
+                };
+                if !request_cookies.is_empty() {
+                    let request_cookies = request_cookies.join("; ");
+                    match headers
+                        .iter_mut()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+                    {
+                        Some((_, value)) => {
+                            let existing_cookies = value.trim_end_matches([';', ' ']);
+                            *value = if existing_cookies.is_empty() {
+                                request_cookies
+                            } else {
+                                format!("{existing_cookies}; {request_cookies}")
+                            };
+                        }
+                        None => headers.push(("Cookie".to_string(), request_cookies)),
+                    }
+                }
+
+                let mut builder = Builder::new()
+                    .method(request_method.clone())
+                    .uri(request_url.as_str())
+                    .follow_redirects(RedirectPolicy::NoFollow);
+                for (name, value) in &headers {
                     builder = builder.header(name.as_str(), value.as_str());
                 }
-            }
 
-            let request_body = request_body.map_or_else(AsyncBody::empty, AsyncBody::from);
-            let request = match builder.body(request_body) {
-                Ok(request) => request,
+                let request = match builder.body(
+                    request_body
+                        .clone()
+                        .map_or_else(AsyncBody::empty, AsyncBody::from),
+                ) {
+                    Ok(request) => request,
+                    Err(error) => break Err(error.into()),
+                };
+
+                let send_request = http_client.send(request).fuse();
+                futures::pin_mut!(send_request);
+
+                let received = loop {
+                    futures::select_biased! {
+                        send_result = send_request => break send_result,
+                        () = progress_timer => {
+                            let still_active = response.update(cx, |response, cx| {
+                                response.set_state(
+                                    request_id,
+                                    ResponseState::Fetching {
+                                        bytes_received: 0,
+                                        elapsed_duration: request_started_at.elapsed(),
+                                    },
+                                    cx,
+                                )
+                            });
+                            if !still_active {
+                                return;
+                            }
+
+                            progress_timer.set(
+                                cx.background_executor()
+                                    .timer(Duration::from_millis(50))
+                                    .fuse(),
+                            );
+                        }
+                    }
+                };
+                let received = match received {
+                    Ok(received) => received,
+                    Err(error) => break Err(error),
+                };
+
+                if store_cookies {
+                    cookie_store.update(cx, |cookie_store, cx| {
+                        cookie_store.store_response_cookies(
+                            received
+                                .headers()
+                                .get_all(http::header::SET_COOKIE)
+                                .iter()
+                                .map(|header| String::from_utf8_lossy(header.as_bytes())),
+                            &request_url,
+                            cx,
+                        );
+                    });
+                }
+
+                let status_code = received.status();
+                if !matches!(
+                    status_code,
+                    StatusCode::MOVED_PERMANENTLY
+                        | StatusCode::FOUND
+                        | StatusCode::SEE_OTHER
+                        | StatusCode::TEMPORARY_REDIRECT
+                        | StatusCode::PERMANENT_REDIRECT
+                ) {
+                    break Ok(received);
+                }
+
+                let Some(location) = received
+                    .headers()
+                    .get(http::header::LOCATION)
+                    .and_then(|location| std::str::from_utf8(location.as_bytes()).ok())
+                    .and_then(|location| request_url.join(location).ok())
+                else {
+                    break Ok(received);
+                };
+                if redirect_count == MAX_REDIRECTS {
+                    break Err(anyhow!("too many redirects"));
+                }
+                if location.scheme() != "http" && location.scheme() != "https" {
+                    break Err(anyhow!(
+                        "redirect to {location} has an unsupported URL scheme"
+                    ));
+                }
+                redirect_count += 1;
+
+                if status_code == StatusCode::SEE_OTHER
+                    || (matches!(
+                        status_code,
+                        StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND
+                    ) && request_method == Method::POST)
+                {
+                    if request_method != Method::HEAD {
+                        request_method = Method::GET;
+                    }
+                    request_body = None;
+                    request_headers.retain(|(name, _)| {
+                        ![
+                            "content-type",
+                            "content-length",
+                            "content-encoding",
+                            "transfer-encoding",
+                        ]
+                        .iter()
+                        .any(|header| name.eq_ignore_ascii_case(header))
+                    });
+                }
+
+                if location.host_str() != request_url.host_str()
+                    || location.port_or_known_default() != request_url.port_or_known_default()
+                    || location.scheme() != request_url.scheme()
+                {
+                    request_headers.retain(|(name, _)| {
+                        ![
+                            "authorization",
+                            "cookie",
+                            "cookie2",
+                            "proxy-authorization",
+                            "www-authenticate",
+                        ]
+                        .iter()
+                        .any(|header| name.eq_ignore_ascii_case(header))
+                    });
+                }
+
+                if location.scheme() != "http" || request_url.scheme() != "https" {
+                    let mut referer = request_url.clone();
+                    referer
+                        .set_username("")
+                        .expect("http URL should accept a username");
+                    referer
+                        .set_password(None)
+                        .expect("http URL should accept a password");
+                    referer.set_fragment(None);
+                    request_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("referer"));
+                    request_headers.push(("Referer".to_string(), referer.to_string()));
+                }
+
+                request_url = location;
+            };
+
+            let mut received = match send_result {
+                Ok(received) => received,
                 Err(error) => {
+                    let causes = error
+                        .chain()
+                        .skip(1)
+                        .map(|cause| format!("  - {cause}"))
+                        .collect::<Vec<_>>();
+                    let payload = if causes.is_empty() {
+                        format!("Error: {error}")
+                    } else {
+                        format!("Error: {error}\n\nCaused by:\n{}", causes.join("\n"))
+                    };
                     response.update(cx, |response, cx| {
                         response.set_state(
                             request_id,
@@ -1674,82 +1922,9 @@ impl RequestEditor {
                             },
                             cx,
                         );
-                        response.set_payload(request_id, format!("Error: {error}"), None, None, cx);
+                        response.set_payload(request_id, payload, None, None, cx);
                     });
                     return;
-                }
-            };
-
-            let progress_timer = cx
-                .background_executor()
-                .timer(Duration::from_millis(50))
-                .fuse();
-            futures::pin_mut!(progress_timer);
-
-            let send_request = http_client.send(request).fuse();
-            futures::pin_mut!(send_request);
-
-            let mut received = loop {
-                futures::select_biased! {
-                    send_result = send_request => {
-                        match send_result {
-                            Ok(response) => break response,
-                            Err(error) => {
-                                let causes = error
-                                    .chain()
-                                    .skip(1)
-                                    .map(|cause| format!("  - {cause}"))
-                                    .collect::<Vec<_>>();
-                                let payload = if causes.is_empty() {
-                                    format!("Error: {error}")
-                                } else {
-                                    format!(
-                                        "Error: {error}\n\nCaused by:\n{}",
-                                        causes.join("\n")
-                                    )
-                                };
-                                response.update(cx, |response, cx| {
-                                    response.set_state(
-                                        request_id,
-                                        ResponseState::Error {
-                                            bytes_received: 0,
-                                            elapsed_duration: request_started_at.elapsed(),
-                                        },
-                                        cx,
-                                    );
-                                    response.set_payload(
-                                        request_id,
-                                        payload,
-                                        None,
-                                        None,
-                                        cx,
-                                    );
-                                });
-                                return;
-                            }
-                        }
-                    }
-                    () = progress_timer => {
-                        let still_active = response.update(cx, |response, cx| {
-                            response.set_state(
-                                request_id,
-                                ResponseState::Fetching {
-                                    bytes_received: 0,
-                                    elapsed_duration: request_started_at.elapsed(),
-                                },
-                                cx,
-                            )
-                        });
-                        if !still_active {
-                            return;
-                        }
-
-                        progress_timer.set(
-                            cx.background_executor()
-                                .timer(Duration::from_millis(50))
-                                .fuse(),
-                        );
-                    }
                 }
             };
 
@@ -2032,12 +2207,22 @@ impl RequestEditor {
                     {
                         request.http.form_url_encoded.as_slice()
                     }
-                    RequestEditorTab::Authorization | RequestEditorTab::Body => &[],
+                    RequestEditorTab::Authorization
+                    | RequestEditorTab::Body
+                    | RequestEditorTab::Settings => &[],
                 };
-                let count = rows
-                    .iter()
-                    .filter(|row| !row.disabled && !row.is_empty(cx))
-                    .count();
+                let count = match tab {
+                    RequestEditorTab::Settings => RequestSetting::iter()
+                        .filter(|setting| setting.value(&request.http.settings).is_some())
+                        .count(),
+                    RequestEditorTab::Parameters
+                    | RequestEditorTab::Authorization
+                    | RequestEditorTab::Headers
+                    | RequestEditorTab::Body => rows
+                        .iter()
+                        .filter(|row| !row.disabled && !row.is_empty(cx))
+                        .count(),
+                };
 
                 gpui::div()
                     .id(id.clone())
@@ -2151,6 +2336,12 @@ impl RequestEditor {
                 "Body".into(),
                 RequestEditorTab::Body,
             ))
+            .child(render_tab(
+                ElementId::Name("settings-tab".into()),
+                active_tab == RequestEditorTab::Settings,
+                "Settings".into(),
+                RequestEditorTab::Settings,
+            ))
             .when_some(
                 auth_type_dropdown.or(body_type_dropdown),
                 |this, type_dropdown| {
@@ -2171,11 +2362,12 @@ impl RequestEditor {
             RequestEditorTab::Parameters => {
                 self.render_kv_section(&request.http.params, RequestKvKind::Param, window, cx)
             }
-            RequestEditorTab::Authorization => self.render_auth(request, cx),
+            RequestEditorTab::Authorization => self.render_auth(request, window, cx),
             RequestEditorTab::Headers => {
                 self.render_kv_section(&request.http.headers, RequestKvKind::Header, window, cx)
             }
             RequestEditorTab::Body => self.render_body(request, window, cx),
+            RequestEditorTab::Settings => self.render_settings(request, window, cx),
         }
     }
 
@@ -2329,7 +2521,12 @@ impl RequestEditor {
             .into_any_element()
     }
 
-    fn render_auth(&self, request: &Request, cx: &mut Context<Self>) -> AnyElement {
+    fn render_auth(
+        &self,
+        request: &Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let fields = match request.http.auth_type {
             Some(RequestAuthType::Basic) => Some([
                 ("Username", &request.http.basic_auth.username, None),
@@ -2370,18 +2567,20 @@ impl RequestEditor {
                                     } else {
                                         (IconAsset::EyeOff, "Hide")
                                     };
-                                    this.items_center().child(
-                                        IconButton::new(id, icon)
-                                            .shape(IconButtonShape::Square)
-                                            .icon_color(Color::Muted)
-                                            .size(ButtonSize::None)
-                                            .icon_size(IconSize::Small)
-                                            .tooltip(Tooltip::text(tooltip))
-                                            .on_click(cx.listener(
-                                                |request_editor, _, window, cx| {
-                                                    request_editor.toggle_auth_masked(window, cx);
-                                                },
-                                            )),
+                                    this.items_center().gap_2().pr_1().child(
+                                        gpui::div().my_neg_0p5().child(
+                                            IconButton::new(id, icon)
+                                                .shape(IconButtonShape::Square)
+                                                .icon_color(Color::Muted)
+                                                .icon_size(IconSize::Small)
+                                                .tooltip(Tooltip::text(tooltip))
+                                                .on_click(cx.listener(
+                                                    |request_editor, _, window, cx| {
+                                                        request_editor
+                                                            .toggle_auth_masked(window, cx);
+                                                    },
+                                                )),
+                                        ),
                                     )
                                 },
                             );
@@ -2415,8 +2614,8 @@ impl RequestEditor {
                             }
                         };
                         let source = match scope {
-                            RequestAuthScope::Project => ("project".to_string(), None),
-                            RequestAuthScope::Folder(folder) => (
+                            RequestScope::Project => ("project".to_string(), None),
+                            RequestScope::Folder(folder) => (
                                 folder.display(self.path_style(cx)).to_string(),
                                 Some(folder.as_unix_str().to_string()),
                             ),
@@ -2442,11 +2641,10 @@ impl RequestEditor {
                             .color(Color::Muted)
                             .on_click(move |_, window, cx| {
                                 window.dispatch_action(
-                                    Box::new(
-                                        actions::project_config_editor::OpenAuthorizationSettings {
-                                            folder: folder.clone(),
-                                        },
-                                    ),
+                                    Box::new(OpenSettingsAt {
+                                        folder: folder.clone(),
+                                        tab: ProjectConfigEditorTab::Authorization,
+                                    }),
                                     cx,
                                 );
                             }),
@@ -2456,14 +2654,206 @@ impl RequestEditor {
         let theme_colors = cx.theme().colors();
 
         gpui::div()
-            .id("authorization")
             .flex()
             .flex_col()
             .w_full()
             .flex_1()
             .min_h_0()
             .bg(theme_colors.panel_background)
-            .child(auth)
+            .child(
+                gpui::div()
+                    .id("authorization")
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.auth_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .child(auth),
+            )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("authorization-scrollbar")
+                    .tracked_scroll_handle(&self.auth_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        theme_colors.scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
+            )
+            .into_any_element()
+    }
+
+    fn render_settings(
+        &self,
+        request: &Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme_colors = cx.theme().colors();
+        let panel_background = theme_colors.panel_background;
+        let scrollbar_track_background = theme_colors.scrollbar_track_background;
+        let inherited_settings = self.inherited_request_settings(cx);
+
+        gpui::div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .bg(panel_background)
+            .child(
+                gpui::div()
+                    .id("settings")
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.settings_scroll_handle)
+                    .size_full()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .py_3()
+                    .gap_3()
+                    .children(
+                        RequestSetting::iter()
+                            .map(|setting| {
+                                let (id, reset_id) = match setting {
+                                    RequestSetting::SendCookies => {
+                                        ("send-cookies", "send-cookies-reset")
+                                    }
+                                    RequestSetting::StoreCookies => {
+                                        ("store-cookies", "store-cookies-reset")
+                                    }
+                                };
+                                let value = setting.value(&request.http.settings);
+                                let inherited = inherited_settings.resolved_setting(setting);
+                                let checked = value.unwrap_or(inherited.value);
+                                let is_inherited = value.is_none() && inherited.scope.is_some();
+                                let source = match (value, &inherited.scope) {
+                                    (Some(_), _) => Some(
+                                        IconButton::new(reset_id, IconAsset::Undo)
+                                            .shape(IconButtonShape::Square)
+                                            .icon_color(Color::Muted)
+                                            .size(ButtonSize::None)
+                                            .icon_size(IconSize::Small)
+                                            .tooltip(Tooltip::text("Reset"))
+                                            .on_click(cx.listener(
+                                                move |request_editor, _, _, cx| {
+                                                    request_editor
+                                                        .set_request_setting(setting, None, cx);
+                                                },
+                                            ))
+                                            .into_any_element(),
+                                    ),
+                                    (None, Some(scope)) => {
+                                        let (source, folder) = match scope {
+                                            RequestScope::Project => {
+                                                ("project".to_string(), None)
+                                            }
+                                            RequestScope::Folder(folder) => (
+                                                folder.display(self.path_style(cx)).to_string(),
+                                                Some(folder.as_unix_str().to_string()),
+                                            ),
+                                        };
+                                        Some(
+                                            gpui::div()
+                                                .flex()
+                                                .items_baseline()
+                                                .gap_1()
+                                                .opacity(0.7)
+                                                .child(
+                                                    Text::new("Inherited from")
+                                                        .size(TextSize::Small)
+                                                        .color(Color::Muted),
+                                                )
+                                                .child(
+                                                    Link::new(source)
+                                                        .text_size(TextSize::Small)
+                                                        .color(Color::Muted)
+                                                        .on_click(move |_, window, cx| {
+                                                            window.dispatch_action(
+                                                                Box::new(OpenSettingsAt {
+                                                                    folder: folder.clone(),
+                                                                    tab: ProjectConfigEditorTab::Settings,
+                                                                }),
+                                                                cx,
+                                                            );
+                                                        }),
+                                                )
+                                                .into_any_element(),
+                                        )
+                                    }
+                                    (None, None) => None,
+                                };
+
+                                gpui::div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        gpui::div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .child(
+                                                gpui::div()
+                                                    .flex()
+                                                    .map(|this| {
+                                                        if is_inherited {
+                                                            this.items_baseline()
+                                                        } else {
+                                                            this.items_center()
+                                                        }
+                                                    })
+                                                    .gap_2()
+                                                    .child(
+                                                        Text::new(setting.display_name())
+                                                            .color(Color::Default),
+                                                    )
+                                                    .children(source),
+                                            )
+                                            .child(
+                                                Text::new(setting.description())
+                                                    .size(TextSize::Small)
+                                                    .color(Color::Muted),
+                                            ),
+                                    )
+                                    .child(
+                                        Checkbox::new(id, ToggleState::from(checked)).on_click(
+                                            cx.listener(
+                                                move |request_editor,
+                                                      toggle_state: &ToggleState,
+                                                      _,
+                                                      cx| {
+                                                    request_editor.set_request_setting(
+                                                        setting,
+                                                        Some(toggle_state.selected()),
+                                                        cx,
+                                                    );
+                                                },
+                                            ),
+                                        ),
+                                    )
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+            )
+            .custom_scrollbars(
+                Scrollbars::new(ScrollAxes::Vertical)
+                    .id("settings-scrollbar")
+                    .tracked_scroll_handle(&self.settings_scroll_handle)
+                    .with_track_along(
+                        ScrollAxes::Vertical,
+                        scrollbar_track_background,
+                        TrackLayout::Overlay,
+                    ),
+                window,
+                cx,
+            )
             .into_any_element()
     }
 
@@ -2697,7 +3087,7 @@ mod tests {
     use fs::{Fs, TempFs};
     use http_client::{FakeHttpClient, Response, StatusCode};
     use path::rel_path;
-    use settings::{KeymapFile, SettingsStore};
+    use settings::SettingsStore;
     use theme::LoadThemes;
     use util_macros::path;
     use workspace::{AppState, DockPosition, Item, Root};
@@ -2787,7 +3177,7 @@ mod tests {
                     data,
                     indoc! {r#"
                         {
-                          "hello": "world"
+                          "query": "zaku"
                         }"#}
                 );
                 tx.send(()).unwrap();
@@ -2819,7 +3209,7 @@ mod tests {
                           type = "json",
                           data = """
                         {
-                          "hello": "world"
+                          "query": "zaku"
                         }"""
                         }
                     "#}
@@ -3253,6 +3643,743 @@ mod tests {
         cx.run_until_parked();
         let headers = rx.try_recv().unwrap();
         assert_eq!(headers.get("Authorization"), None);
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_cookies(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let path = request.uri().path().to_string();
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                let response = match path.as_str() {
+                    "/session" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "/users/1")
+                        .header("Set-Cookie", "session=server; Path=/; Secure; HttpOnly")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                tx.unbounded_send((path, headers)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/session"
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/2"
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(headers.get("Cookie"), None);
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/2");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_cookie_header(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let path = request.uri().path().to_string();
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                let response = match path.as_str() {
+                    "/session" => Response::builder()
+                        .status(StatusCode::OK)
+                        .header("Set-Cookie", "session=server")
+                        .header("Set-Cookie", "lang=en")
+                        .header("Set-Cookie", "theme=light; Path=/settings")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                tx.unbounded_send((path, headers)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/session"
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/settings"
+                        headers = [{ name = "Cookie", value = "session=client" }]
+                    "#},
+                    "req3.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/1"
+                        headers = [{ name = "Cookie", value = "" }]
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(headers.get("Cookie"), None);
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/settings");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=client; theme=light; lang=en")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req3.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server; lang=en")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_with_cookie_settings(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let path = request.uri().path().to_string();
+            let headers = request.headers().clone();
+            let tx = tx.clone();
+
+            async move {
+                let response = match path.as_str() {
+                    "/session" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "/users/1")
+                        .header("Set-Cookie", "session=server")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                tx.unbounded_send((path, headers)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    ".zaku": {
+                        "folder.toml": indoc! {"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            settings = { send_cookies = false, store_cookies = false }
+                        "},
+                    },
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/session"
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/users/2"
+                        headers = [{ name = "Cookie", value = "session=client" }]
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap());
+        let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+        cx.run_until_parked();
+        let (workspace, _, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+        let url = Url::parse("https://api.zaku.dev/").unwrap();
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(headers.get("Cookie"), None);
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(headers.get("Cookie"), None);
+        project.read_with(cx, |project, cx| {
+            assert_eq!(
+                project
+                    .cookie_store()
+                    .read(cx)
+                    .request_cookies(&url)
+                    .collect::<Vec<_>>(),
+                Vec::<(&str, &str)>::new()
+            );
+        });
+
+        temp_fs
+            .write(
+                &project_path.join(path!("foo/.zaku/folder.toml")),
+                indoc! {b"
+                    [meta]
+                    version = 1
+
+                    [request]
+                    settings = { send_cookies = false }
+                "},
+            )
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+        cx.run_until_parked();
+
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(headers.get("Cookie"), None);
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/1");
+        assert_eq!(headers.get("Cookie"), None);
+        project.read_with(cx, |project, cx| {
+            assert_eq!(
+                project
+                    .cookie_store()
+                    .read(cx)
+                    .request_cookies(&url)
+                    .collect::<Vec<_>>(),
+                vec![("session", "server")]
+            );
+        });
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/users/2");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=client")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-send-cookies").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (path, headers) = rx.try_recv().unwrap();
+        assert_eq!(path, "/session");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=server")
+        );
+    }
+
+    #[gpui::test]
+    async fn test_send_request_follows_redirects(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let (tx, mut rx) = mpsc::unbounded();
+
+        let http_client = FakeHttpClient::create(move |request| {
+            let tx = tx.clone();
+
+            async move {
+                let method = request.method().to_string();
+                let uri = request.uri().to_string();
+                let response = match request.uri().path() {
+                    "/form" => Response::builder()
+                        .status(StatusCode::SEE_OTHER)
+                        .header("Location", "/result")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    "/moved" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "https://cdn.zaku.dev/users/1")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    "/upload" => Response::builder()
+                        .status(StatusCode::PERMANENT_REDIRECT)
+                        .header("Location", "/v2/upload")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    "/loop" => Response::builder()
+                        .status(StatusCode::FOUND)
+                        .header("Location", "/loop")
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                    _ => Response::builder()
+                        .status(StatusCode::OK)
+                        .body(AsyncBody::empty())
+                        .unwrap(),
+                };
+                let headers = request.headers().clone();
+                let mut body = request.into_body();
+                let mut data = String::new();
+                body.read_to_string(&mut data).await.unwrap();
+                tx.unbounded_send((method, uri, headers, data)).unwrap();
+
+                Ok(response)
+            }
+        });
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), Some(http_client), cx));
+
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(
+            path!("project"),
+            json!({
+                "foo": {
+                    "req1.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "POST"
+                        url = "https://api.zaku.dev/form"
+                        headers = [
+                          { name = "Content-Type", value = "application/json" },
+                          { name = "Authorization", value = "Bearer test-token" }
+                        ]
+                        body = {
+                          type = "json",
+                          data = """
+                        {
+                          "user_id": "1"
+                        }"""
+                        }
+                    "#},
+                    "req2.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/moved"
+                        headers = [
+                          { name = "Authorization", value = "Bearer test-token" },
+                          { name = "Cookie", value = "session=client" }
+                        ]
+                    "#},
+                    "req3.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "POST"
+                        url = "https://api.zaku.dev/upload"
+                        headers = [{ name = "Content-Type", value = "application/json" }]
+                        body = {
+                          type = "json",
+                          data = """
+                        {
+                          "user_id": "1"
+                        }"""
+                        }
+                    "#},
+                    "req4.toml": indoc! {r#"
+                        [meta]
+                        version = 1
+
+                        [http]
+                        method = "GET"
+                        url = "https://api.zaku.dev/loop"
+                    "#}
+                }
+            }),
+        );
+
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+        let worktree_id = cx.update(|cx| project.read(cx).root_worktree(cx).unwrap().read(cx).id());
+        let (workspace, response_panel, cx) = build_workspace(&project, cx);
+        let pane = workspace.update_in(cx, |workspace, _, _| workspace.pane().clone());
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req1.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (method, uri, headers, data) = rx.try_recv().unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(uri, "https://api.zaku.dev/form");
+        assert_eq!(
+            headers
+                .get("Content-Type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            data,
+            indoc! {r#"
+                {
+                  "user_id": "1"
+                }"#}
+        );
+        let (method, uri, headers, data) = rx.try_recv().unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(uri, "https://api.zaku.dev/result");
+        assert_eq!(headers.get("Content-Type"), None);
+        assert_eq!(
+            headers
+                .get("Authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer test-token")
+        );
+        assert_eq!(
+            headers.get("Referer").and_then(|value| value.to_str().ok()),
+            Some("https://api.zaku.dev/form")
+        );
+        assert_eq!(data, "");
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req2.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (method, uri, headers, _) = rx.try_recv().unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(uri, "https://api.zaku.dev/moved");
+        assert_eq!(
+            headers.get("Cookie").and_then(|value| value.to_str().ok()),
+            Some("session=client")
+        );
+        let (method, uri, headers, _) = rx.try_recv().unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(uri, "https://cdn.zaku.dev/users/1");
+        assert_eq!(headers.get("Authorization"), None);
+        assert_eq!(headers.get("Cookie"), None);
+        assert_eq!(
+            headers.get("Referer").and_then(|value| value.to_str().ok()),
+            Some("https://api.zaku.dev/moved")
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req3.toml")),
+        };
+
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        let (method, uri, _, _) = rx.try_recv().unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(uri, "https://api.zaku.dev/upload");
+        let (method, uri, headers, data) = rx.try_recv().unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(uri, "https://api.zaku.dev/v2/upload");
+        assert_eq!(
+            headers
+                .get("Content-Type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/json")
+        );
+        assert_eq!(
+            data,
+            indoc! {r#"
+                {
+                  "user_id": "1"
+                }"#}
+        );
+
+        let request_path = ProjectPath {
+            worktree_id,
+            path: Arc::from(rel_path("foo/req4.toml")),
+        };
+
+        let request_editor = workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_path(request_path, None, true, window, cx)
+            })
+            .await
+            .unwrap()
+            .downcast::<RequestEditor>()
+            .unwrap();
+        pane.update_in(cx, |pane, window, cx| {
+            pane.send_request(window, cx);
+        });
+        cx.run_until_parked();
+        for _ in 0..=MAX_REDIRECTS {
+            let (_, uri, _, _) = rx.try_recv().unwrap();
+            assert_eq!(uri, "https://api.zaku.dev/loop");
+        }
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        request_editor.read_with(cx, |editor, cx| {
+            assert!(matches!(
+                editor.response().unwrap().read(cx).state(),
+                ResponseState::Error { .. }
+            ));
+        });
+        assert_eq!(
+            response_panel.read_with(cx, |panel, cx| panel.text(cx)),
+            "Error: too many redirects"
+        );
     }
 
     #[gpui::test]
@@ -3981,18 +5108,7 @@ mod tests {
             .downcast::<RequestEditor>()
             .unwrap();
 
-        cx.update(|_, cx| {
-            #[cfg(target_os = "linux")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_linux.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "macos")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_macos.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "windows")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_windows.jsonc", cx).unwrap();
-
-            cx.bind_keys(key_bindings);
-        });
+        cx.update(|_, cx| settings::load_default_keymap(cx));
 
         cx.dispatch_action(actions::workspace::SendRequest);
         let response_tx = rx.try_recv().unwrap();
@@ -4132,18 +5248,7 @@ mod tests {
             .downcast::<RequestEditor>()
             .unwrap();
 
-        cx.update(|_, cx| {
-            #[cfg(target_os = "linux")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_linux.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "macos")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_macos.jsonc", cx).unwrap();
-
-            #[cfg(target_os = "windows")]
-            let key_bindings = KeymapFile::load_asset("keymaps/default_windows.jsonc", cx).unwrap();
-
-            cx.bind_keys(key_bindings);
-        });
+        cx.update(|_, cx| settings::load_default_keymap(cx));
 
         let (url_editor, body_editor) = request_editor.read_with(cx, |editor, cx| {
             let RequestEditorState::Ready(request) = &editor.request else {
@@ -4323,6 +5428,10 @@ mod tests {
                 editor.set_text("{{token}}", window, cx);
             });
         });
+        let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
+        cx.simulate_click(tab_bounds.center(), Modifiers::default());
+        let checkbox_bounds = cx.debug_bounds("CHECKBOX-store-cookies").unwrap();
+        cx.simulate_click(checkbox_bounds.center(), Modifiers::default());
 
         workspace
             .update_in(cx, |workspace, window, cx| {
@@ -4370,6 +5479,7 @@ mod tests {
                 }
               ]
             }
+            settings = { store_cookies = false }
         "#};
         assert_eq!(saved, expected);
 
@@ -4426,6 +5536,10 @@ mod tests {
                         },
                     ],
                 }),
+                settings: Some(RequestSettings {
+                    send_cookies: None,
+                    store_cookies: Some(false),
+                }),
             },
         };
 
@@ -4438,6 +5552,53 @@ mod tests {
             }),
             Some(true)
         );
+
+        let button_bounds = cx.debug_bounds("ICON_BUTTON-store-cookies-reset").unwrap();
+        cx.simulate_click(button_bounds.center(), Modifiers::default());
+        workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.save_active_item(actions::pane::SaveIntent::Save, window, cx)
+            })
+            .await
+            .unwrap();
+        worktree.flush_fs_events(cx).await;
+
+        let saved = temp_fs
+            .load("project/foo/req1.toml".as_ref())
+            .await
+            .unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "POST"
+            url = "https://api.zaku.dev/form-urlencoded/edit"
+            params = [
+              { name = "query", value = "zaku" },
+              { name = "debug", value = "1", disabled = true },
+              { name = "test", value = "1" }
+            ]
+            auth = { type = "bearer", token = "{{token}}" }
+            headers = [
+              { name = "Content-Type", value = "application/x-www-form-urlencoded", disabled = true },
+              { name = "X-Debug", value = "1", disabled = true }
+            ]
+            body = {
+              type = "form-urlencoded",
+              data = [
+                { name = "bar", value = "baz" },
+                {
+                  name = "baz",
+                  value = """
+            the quick brown fox
+            jumps over the lazy dog""",
+                  disabled = true
+                }
+              ]
+            }
+        "#};
+        assert_eq!(saved, expected);
     }
 
     #[gpui::test]

@@ -8,6 +8,7 @@ members = [
   "crates/collections",
   "crates/command_palette",
   "crates/command_palette_hooks",
+  "crates/cookies_editor",
   "crates/crash_diagnostics",
   "crates/db",
   "crates/editor",
@@ -90,6 +91,11 @@ bytes = { version = "1.11" }
 clap = { version = "4.6", features = ["derive"] }
 clock = { git = "https://github.com/zed-industries/zed", rev = "e4fa164225", package = "clock" }
 cookie = { version = "0.18" }
+cookie_store = {
+  version = "0.22",
+  default-features = false,
+  features = ["preserve_order", "serde"]
+}
 crash-handler = { version = "0.8" }
 derive_more = { version = "2.1", features = ["deref", "deref_mut"] }
 dirs = { version = "6.0" }
@@ -159,6 +165,7 @@ parking_lot = { version = "0.12" }
 pciid-parser = { version = "0.8" }
 pretty_assertions = { version = "1.4", features = ["unstable"] }
 proc-macro2 = { version = "1.0" }
+psl = { version = "2.1" }
 quote = { version = "1.0" }
 rand = { version = "0.10" }
 regex = { version = "1.12" }
@@ -263,6 +270,7 @@ client = { path = "crates/client" }
 collections = { path = "crates/collections" }
 command_palette = { path = "crates/command_palette" }
 command_palette_hooks = { path = "crates/command_palette_hooks" }
+cookies_editor = { path = "crates/cookies_editor" }
 crash_diagnostics = { path = "crates/crash_diagnostics" }
 db = { path = "crates/db" }
 editor = { path = "crates/editor" }

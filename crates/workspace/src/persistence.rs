@@ -10,6 +10,7 @@ use db::{
     kv::KeyValueStore, query, sql::domain::Domain, sql_macros::sql,
 };
 use fs::Fs;
+use project::cookie_store::Cookie;
 use serde::{Deserialize, Serialize};
 use util::ResultExt;
 use uuid::Uuid;
@@ -360,6 +361,19 @@ impl WorkspaceDb {
                     Self::save_pane(connection, workspace.id, &workspace.center_pane)
                         .context("failed to save center pane")?;
 
+                    let cookies = serde_json::to_string(&workspace.cookies)
+                        .context("failed to serialize cookies")?;
+                    connection
+                        .exec_bound(sql!(
+                            INSERT INTO cookie_jar(workspace_id, cookies)
+                            VALUES (?1, ?2)
+                            ON CONFLICT(workspace_id)
+                            DO UPDATE SET cookies = excluded.cookies
+                        ))
+                        .context("failed to prepare cookie jar upsert query")
+                        .and_then(|mut stmt| stmt((workspace.id, cookies.as_str())))
+                        .context("failed to upsert cookie jar")?;
+
                     Ok(())
                 })
             })
@@ -645,6 +659,10 @@ impl WorkspaceDb {
                                 display,
                                 session_id,
                                 window_id,
+                                cookies: Self::get_cookies(connection, workspace_id)
+                                    .context("failed to get cookies")
+                                    .log_err()
+                                    .unwrap_or_default(),
                             })
                         },
                     )
@@ -653,6 +671,26 @@ impl WorkspaceDb {
         .context("No workspace found for path")
         .log_err()
         .flatten()
+    }
+
+    fn get_cookies(
+        connection: &Connection,
+        workspace_id: WorkspaceId,
+    ) -> anyhow::Result<Vec<Cookie<'static>>> {
+        let cookies = connection
+            .select_row_bound::<WorkspaceId, String>(sql!(
+                SELECT cookies
+                FROM cookie_jar
+                WHERE workspace_id = ?
+            ))
+            .context("failed to prepare cookie jar query")
+            .and_then(|mut stmt| stmt(workspace_id))
+            .context("failed to query cookie jar")?;
+
+        match cookies {
+            Some(cookies) => serde_json::from_str(&cookies).context("failed to parse cookies"),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn get_center_pane(
@@ -810,6 +848,16 @@ impl Domain for WorkspaceDb {
                 ON UPDATE CASCADE
             ) STRICT;
         ),
+        sql!(
+            CREATE TABLE IF NOT EXISTS cookie_jar(
+                id INTEGER PRIMARY KEY,
+                workspace_id INTEGER NOT NULL UNIQUE,
+                cookies TEXT NOT NULL,
+                FOREIGN KEY(workspace_id) REFERENCES workspace(id)
+                ON DELETE CASCADE
+                ON UPDATE CASCADE
+            ) STRICT;
+        ),
     ];
 }
 
@@ -863,11 +911,14 @@ mod tests {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
     use fs::TempFs;
+    use http_client::Url;
     use project::Project;
     use util_macros::path;
     use worktree::WorktreeModelHandle;
 
-    use crate::{AppState, OpenMode, Root, Workspace, tests::init_test};
+    use crate::{
+        AppState, OpenMode, Root, SERIALIZATION_THROTTLE_TIME, Workspace, tests::init_test,
+    };
 
     #[gpui::test]
     async fn test_save_workspace_deduplicates_paths(cx: &mut TestAppContext) {
@@ -890,6 +941,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -902,6 +954,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -933,6 +986,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -945,6 +999,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(11),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -972,6 +1027,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1106,6 +1162,7 @@ mod tests {
                     display: None,
                     session_id: Some("session-uuid".to_string()),
                     window_id: Some(window_id),
+                    cookies: Vec::new(),
                 })
                 .await;
         }
@@ -1168,6 +1225,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(1),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -1180,6 +1238,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(2),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1412,6 +1471,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1435,6 +1495,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1472,6 +1533,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
@@ -1484,6 +1546,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1519,6 +1582,7 @@ mod tests {
                 display: None,
                 session_id: Some("session-uuid".to_string()),
                 window_id: Some(10),
+                cookies: Vec::new(),
             })
             .await;
 
@@ -1590,5 +1654,148 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[gpui::test]
+    async fn test_cookie_serialization(_cx: &mut TestAppContext) {
+        let workspace_db = WorkspaceDb::test_open("test_cookie_serialization").await;
+        let url = Url::parse("https://api.zaku.dev/").unwrap();
+        let cookies = vec![
+            Cookie::parse("session=server", &url).unwrap(),
+            Cookie::parse("theme=light; Max-Age=3600", &url).unwrap(),
+        ];
+
+        workspace_db
+            .save_workspace(SerializedWorkspace {
+                id: WorkspaceId::from(1),
+                location: PathBuf::from("project"),
+                center_pane: SerializedPane::default(),
+                docks: DockStructure::default(),
+                window_bounds: None,
+                display: None,
+                session_id: None,
+                window_id: None,
+                cookies: cookies.clone(),
+            })
+            .await;
+        assert_eq!(
+            workspace_db.workspace_for_path("project").unwrap().cookies,
+            cookies
+        );
+
+        workspace_db
+            .save_workspace(SerializedWorkspace {
+                id: WorkspaceId::from(1),
+                location: PathBuf::from("project"),
+                center_pane: SerializedPane::default(),
+                docks: DockStructure::default(),
+                window_bounds: None,
+                display: None,
+                session_id: None,
+                window_id: None,
+                cookies: Vec::new(),
+            })
+            .await;
+        assert_eq!(
+            workspace_db.workspace_for_path("project").unwrap().cookies,
+            Vec::new()
+        );
+    }
+
+    #[gpui::test]
+    async fn test_cookies_saved_on_change(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state, cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+        let project_path = temp_fs.path().join(path!("project"));
+        let project = Project::test_new(temp_fs, &project_path, cx).await;
+        let (root, visual_cx) = cx.add_window_view(|window, cx| {
+            Root::new(cx.new(|cx| Workspace::test_new(project, window, cx)))
+        });
+        let workspace = root.read_with(visual_cx, |root, _| root.workspace().clone());
+        let workspace_db = visual_cx.update(|_, cx| WorkspaceDb::global(cx));
+        let workspace_id = workspace_db.next_id().await.unwrap();
+        workspace.update(visual_cx, |workspace, _| {
+            workspace.set_database_id(workspace_id);
+        });
+        let url = Url::parse("https://api.zaku.dev/").unwrap();
+        workspace.update(visual_cx, |workspace, cx| {
+            let cookie_store = workspace.project().read(cx).cookie_store().clone();
+            cookie_store.update(cx, |cookie_store, cx| {
+                cookie_store.store_response_cookies(["session=server"], &url, cx);
+            });
+        });
+
+        assert!(workspace_db.workspace_for_path(&project_path).is_none());
+
+        visual_cx
+            .executor()
+            .advance_clock(SERIALIZATION_THROTTLE_TIME);
+        visual_cx.run_until_parked();
+
+        let serialized = workspace_db.workspace_for_path(&project_path).unwrap();
+        assert_eq!(
+            serialized.cookies,
+            vec![Cookie::parse("session=server", &url).unwrap()]
+        );
+    }
+
+    #[gpui::test]
+    async fn test_cookies_restored_on_open(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        init_test(app_state.clone(), cx);
+
+        temp_fs.insert_tree(path!("project"), json!({}));
+
+        let workspace_db = cx.update(|cx| WorkspaceDb::global(cx));
+        let project_path = temp_fs.path().join(path!("project"));
+        let url = Url::parse("https://api.zaku.dev/").unwrap();
+        let saved_workspace_id = workspace_db.next_id().await.unwrap();
+        workspace_db
+            .save_workspace(SerializedWorkspace {
+                id: saved_workspace_id,
+                location: project_path.clone(),
+                center_pane: SerializedPane::default(),
+                docks: DockStructure::default(),
+                window_bounds: None,
+                display: None,
+                session_id: None,
+                window_id: None,
+                cookies: vec![Cookie::parse("session=server", &url).unwrap()],
+            })
+            .await;
+
+        let workspace_id = workspace_db.next_id().await.unwrap();
+        let (root, cx) = cx.add_window_view(move |window, cx| {
+            Root::new(Workspace::create(workspace_id, app_state, window, cx))
+        });
+        let workspace = root.update_in(cx, |root, _, _| root.workspace().clone());
+
+        let workspace = workspace
+            .update_in(cx, |workspace, window, cx| {
+                workspace.open_workspace_for_path(project_path, OpenMode::Activate, window, cx)
+            })
+            .await
+            .unwrap();
+
+        workspace.read_with(cx, |workspace, cx| {
+            assert_eq!(
+                workspace
+                    .project()
+                    .read(cx)
+                    .cookie_store()
+                    .read(cx)
+                    .request_cookies(&url)
+                    .collect::<Vec<_>>(),
+                vec![("session", "server")]
+            );
+        });
     }
 }

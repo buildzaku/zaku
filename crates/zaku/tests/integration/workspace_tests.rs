@@ -46,6 +46,7 @@ fn init_test(app_state: Arc<AppState>, app_db: AppDatabase, cx: &mut TestAppCont
         recent_projects::init(cx);
         environment_selector::init(cx);
         git_ui::init(cx);
+        cookies_editor::init(cx);
         zaku::init(cx);
     });
 }
@@ -2649,7 +2650,7 @@ async fn test_response_panel_auto_hidden_without_context(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext) {
+async fn test_open_inherited_source_from_request(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
 
     let app_db = AppDatabase::test_new();
@@ -2668,6 +2669,7 @@ async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext)
 
                         [request]
                         auth = { type = "basic", username = "{{username}}", password = "{{password}}" }
+                        settings = { send_cookies = false }
                     "#},
                 },
                 "req1.toml": indoc! {r#"
@@ -2722,6 +2724,114 @@ async fn test_open_inherited_auth_settings_from_request(cx: &mut TestAppContext)
         )))
     );
     assert!(cx.debug_bounds("BUTTON-auth-type").is_some());
+
+    open_path(
+        open_result.window,
+        ProjectPath::from((worktree_id, rel_path("foo/req1.toml"))),
+        &mut cx,
+    )
+    .await;
+
+    let tab_bounds = cx.debug_bounds("TAB-settings-tab").unwrap();
+    cx.simulate_click(tab_bounds.center(), Modifiers::default());
+    let link_bounds = cx.debug_bounds("LINK-foo").unwrap();
+    cx.simulate_click(link_bounds.center(), Modifiers::default());
+    pane.condition::<PaneEvent>(&cx, |pane, cx| {
+        pane.active_item()
+            .and_then(|item| item.project_path(cx))
+            .is_some_and(|project_path| {
+                project_path.path.as_ref() == rel_path("foo/.zaku/folder.toml")
+            })
+    })
+    .await;
+    cx.run_until_parked();
+
+    assert_eq!(
+        pane.read_with(&cx, |pane, cx| {
+            pane.active_item().and_then(|item| item.project_path(cx))
+        }),
+        Some(ProjectPath::from((
+            worktree_id,
+            rel_path("foo/.zaku/folder.toml")
+        )))
+    );
+    assert!(cx.debug_bounds("CHECKBOX-send-cookies").is_some());
+    assert!(cx.debug_bounds("BUTTON-auth-type").is_none());
+}
+
+#[gpui::test]
+async fn test_open_cookies_editor(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let app_db = AppDatabase::test_new();
+    let temp_fs = TempFs::new(cx.executor());
+    let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+    init_test(app_state.clone(), app_db, cx);
+
+    temp_fs.insert_tree(
+        "project",
+        json!({
+            "req1.toml": indoc! {r#"
+                [meta]
+                version = 1
+
+                [http]
+                method = "GET"
+                url = "https://api.zaku.dev/session"
+            "#},
+        }),
+    );
+
+    let project_path = temp_fs.path().join("project");
+    let (open_result, worktree) = open_workspace(project_path, app_state, cx).await;
+    let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+    cx.run_until_parked();
+
+    cx.update(settings::load_default_keymap);
+
+    open_path(
+        open_result.window,
+        ProjectPath::from((worktree_id, rel_path("req1.toml"))),
+        cx,
+    )
+    .await;
+
+    let mut cx = VisualTestContext::from_window(open_result.window.into(), cx);
+    let pane = open_result
+        .workspace
+        .read_with(&cx, |workspace, _| workspace.pane().clone());
+    let button_bounds = cx.debug_bounds("BUTTON-cookies").unwrap();
+    cx.simulate_click(button_bounds.center(), Modifiers::default());
+
+    pane.update_in(&mut cx, |pane, window, cx| {
+        assert_eq!(pane.items_len(), 2);
+        let active_item = pane.active_item().unwrap();
+        assert_eq!(active_item.tab_content_text(0, cx), "Cookies");
+        assert!(
+            active_item
+                .item_focus_handle(cx)
+                .contains_focused(window, cx)
+        );
+    });
+
+    open_path(
+        open_result.window,
+        ProjectPath::from((worktree_id, rel_path("req1.toml"))),
+        &mut cx,
+    )
+    .await;
+    cx.simulate_keystrokes("secondary-k secondary-c");
+
+    pane.update_in(&mut cx, |pane, window, cx| {
+        assert_eq!(pane.items_len(), 2);
+        let active_item = pane.active_item().unwrap();
+        assert_eq!(active_item.tab_content_text(0, cx), "Cookies");
+        assert!(
+            active_item
+                .item_focus_handle(cx)
+                .contains_focused(window, cx)
+        );
+    });
 }
 
 #[gpui::test]

@@ -7,7 +7,8 @@ use path::{PathStyle, RelPath};
 use util::ResultExt;
 use worktree::{
     ConfigFileKind, ConfigFileType, Entry, EnvironmentColor, EnvironmentFile, FolderFile,
-    PathChange, ProjectFile, RequestAuth, UpdatedEntriesSet, Variable, Worktree, WorktreeId,
+    PathChange, ProjectFile, RequestAuth, RequestSetting, UpdatedEntriesSet, Variable, Worktree,
+    WorktreeId,
 };
 
 use crate::{
@@ -39,9 +40,45 @@ pub enum VariableScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RequestAuthScope {
+pub enum RequestScope {
     Project,
     Folder(Arc<RelPath>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedSetting<T> {
+    pub value: T,
+    pub scope: Option<RequestScope>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedRequestSettings {
+    pub send_cookies: ResolvedSetting<bool>,
+    pub store_cookies: ResolvedSetting<bool>,
+}
+
+impl ResolvedRequestSettings {
+    pub fn resolved_setting(&self, setting: RequestSetting) -> &ResolvedSetting<bool> {
+        match setting {
+            RequestSetting::SendCookies => &self.send_cookies,
+            RequestSetting::StoreCookies => &self.store_cookies,
+        }
+    }
+}
+
+impl Default for ResolvedRequestSettings {
+    fn default() -> Self {
+        Self {
+            send_cookies: ResolvedSetting {
+                value: true,
+                scope: None,
+            },
+            store_cookies: ResolvedSetting {
+                value: true,
+                scope: None,
+            },
+        }
+    }
 }
 
 pub struct ProjectConfigStore {
@@ -212,7 +249,7 @@ impl ProjectConfigStore {
     pub fn inherited_auth_for_path(
         &self,
         project_path: &ProjectPath,
-    ) -> Option<(RequestAuthScope, &RequestAuth)> {
+    ) -> Option<(RequestScope, &RequestAuth)> {
         if self.root_worktree_id != Some(project_path.worktree_id) {
             return None;
         }
@@ -224,7 +261,7 @@ impl ProjectConfigStore {
             .find_map(|folder| {
                 let (folder, folder_file) = self.folder_files.get_key_value(folder)?;
                 let auth = folder_file.request.auth.as_ref()?;
-                Some((RequestAuthScope::Folder(folder.clone()), auth))
+                Some((RequestScope::Folder(folder.clone()), auth))
             })
             .or_else(|| {
                 let auth = self
@@ -234,8 +271,50 @@ impl ProjectConfigStore {
                     .auth
                     .as_ref()
                     .filter(|auth| !matches!(auth, RequestAuth::None))?;
-                Some((RequestAuthScope::Project, auth))
+                Some((RequestScope::Project, auth))
             })
+    }
+
+    pub fn inherited_settings_for_path(
+        &self,
+        project_path: &ProjectPath,
+    ) -> ResolvedRequestSettings {
+        let mut resolved_settings = ResolvedRequestSettings::default();
+        if self.root_worktree_id != Some(project_path.worktree_id) {
+            return resolved_settings;
+        }
+
+        let folder_settings = project_path.path.ancestors().skip(1).filter_map(|folder| {
+            let (folder, folder_file) = self.folder_files.get_key_value(folder)?;
+            Some((
+                RequestScope::Folder(folder.clone()),
+                folder_file.request.settings.as_ref()?,
+            ))
+        });
+        let project_settings = self
+            .project_file
+            .as_ref()
+            .and_then(|project_file| project_file.request.settings.as_ref())
+            .map(|settings| (RequestScope::Project, settings));
+        for (scope, settings) in folder_settings.chain(project_settings) {
+            if resolved_settings.send_cookies.scope.is_none()
+                && let Some(value) = settings.send_cookies
+            {
+                resolved_settings.send_cookies = ResolvedSetting {
+                    value,
+                    scope: Some(scope.clone()),
+                };
+            }
+            if resolved_settings.store_cookies.scope.is_none()
+                && let Some(value) = settings.store_cookies
+            {
+                resolved_settings.store_cookies = ResolvedSetting {
+                    value,
+                    scope: Some(scope.clone()),
+                };
+            }
+        }
+        resolved_settings
     }
 
     fn on_worktree_store_event(

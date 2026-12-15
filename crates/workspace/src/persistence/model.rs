@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
 use db::{Bind, Column, Row, Statement, StaticColumnCount};
-use project::Project;
+use project::{Project, cookie_store::Cookie};
 use util::ResultExt;
 
 use super::SerializedWindowBounds;
@@ -21,6 +21,7 @@ pub struct SerializedWorkspace {
     pub display: Option<Uuid>,
     pub session_id: Option<String>,
     pub window_id: Option<u64>,
+    pub cookies: Vec<Cookie<'static>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

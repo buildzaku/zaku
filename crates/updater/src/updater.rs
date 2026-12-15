@@ -1,5 +1,7 @@
 mod update_version;
 
+pub use update_version::UpdateVersion;
+
 use anyhow::Context as _;
 use futures::{AsyncReadExt, AsyncWriteExt, StreamExt};
 #[cfg(target_os = "macos")]
@@ -30,9 +32,6 @@ use client::Client;
 use db::kv::KeyValueStore;
 use http_client::{AsyncBody, HttpClient, http::StatusCode};
 use settings::{RegisterSetting, Settings, SettingsStore};
-use workspace::Workspace;
-
-use crate::update_version::UpdateVersion;
 
 #[cfg(target_os = "linux")]
 #[derive(Debug)]
@@ -235,32 +234,6 @@ struct GlobalUpdater(Option<Entity<Updater>>);
 impl Global for GlobalUpdater {}
 
 pub fn init(client: Arc<Client>, cache_dir: PathBuf, cx: &mut App) {
-    cx.observe_new(|workspace: &mut Workspace, window, cx| {
-        let Some(window) = window else {
-            return;
-        };
-
-        let update_version = cx.new(|cx| UpdateVersion::new(window, cx));
-        workspace.register_action({
-            let update_version = update_version.clone();
-            move |_, action, window, cx| {
-                check_for_updates(action, &update_version, window, cx);
-            }
-        });
-        workspace.register_action({
-            let update_version = update_version.clone();
-            move |_, _: &actions::updater::SimulateUpdateAvailable, _, cx| {
-                update_version.update(cx, |update_version, cx| {
-                    update_version.update_simulation(cx);
-                });
-            }
-        });
-        workspace.status_bar().update(cx, |status_bar, cx| {
-            status_bar.add_left_item(update_version, window, cx);
-        });
-    })
-    .detach();
-
     let version = metadata::version(cx);
     let settings = *UpdateSettings::get_global(cx);
     let should_poll_for_updates =
@@ -1184,7 +1157,7 @@ mod tests {
     use super::*;
 
     use futures::channel::{mpsc, oneshot};
-    use gpui::{BorrowAppContext, Empty, TestAppContext};
+    use gpui::{BorrowAppContext, TestAppContext};
     use parking_lot::Mutex;
     use serde_json::json;
     use std::{
@@ -1194,8 +1167,12 @@ mod tests {
     };
     use tempfile::{TempDir, tempdir};
 
+    use fs::TempFs;
     use http_client::{FakeHttpClient, Response};
     use metadata::ZAKU_SERVER_URL;
+    use project::Project;
+    use theme::LoadThemes;
+    use workspace::{AppState, Root, Workspace};
 
     struct TestReleaseInstaller {
         installed_dir: Arc<TempDir>,
@@ -1620,6 +1597,13 @@ mod tests {
     #[gpui::test]
     fn test_updater_is_unavailable_on_dev_and_nightly(cx: &mut TestAppContext) {
         cx.update(settings::init);
+        let temp_fs = TempFs::new(cx.executor());
+        let app_state = cx.update(|cx| AppState::test_new(temp_fs.clone(), None, cx));
+        cx.update(|cx| {
+            theme::init(LoadThemes::JustBase, cx);
+            workspace::init(app_state.clone(), cx);
+        });
+        let project = cx.new(|cx| Project::new(temp_fs.clone(), app_state.languages.clone(), cx));
 
         for (version, channel) in [("26.1-dev", "dev"), ("26.1-nightly.2026-08-11", "nightly")] {
             let updater = cx.new(|cx| {
@@ -1639,10 +1623,14 @@ mod tests {
             });
             cx.set_global(GlobalUpdater(Some(updater)));
 
-            let window = cx.add_window(|_, _| Empty);
+            let window = cx.add_window(|window, cx| {
+                Root::new(cx.new(|cx| Workspace::test_new(project.clone(), window, cx)))
+            });
             let update_version = window
-                .update(cx, |_, window, cx| {
-                    cx.new(|cx| UpdateVersion::new(window, cx))
+                .update(cx, |root, window, cx| {
+                    root.workspace().update(cx, |workspace, cx| {
+                        UpdateVersion::new(workspace, window, cx)
+                    })
                 })
                 .unwrap();
             window

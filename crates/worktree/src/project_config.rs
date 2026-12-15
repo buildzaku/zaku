@@ -13,7 +13,7 @@ use strum::EnumIter;
 use path::RelPath;
 use util::debug_panic;
 
-use crate::{RequestAuth, SCHEMA_VERSION};
+use crate::{RequestAuth, RequestSettings, SCHEMA_VERSION};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigFileKind {
@@ -129,6 +129,22 @@ impl ConfigFile {
             Self::Folder(folder_file) => folder_file.request.auth = auth,
         }
     }
+
+    pub fn settings(&self) -> Option<&RequestSettings> {
+        match self {
+            Self::Project(project_file) => project_file.request.settings.as_ref(),
+            Self::Environment(_) => None,
+            Self::Folder(folder_file) => folder_file.request.settings.as_ref(),
+        }
+    }
+
+    pub fn set_settings(&mut self, settings: Option<RequestSettings>) {
+        match self {
+            Self::Project(project_file) => project_file.request.settings = settings,
+            Self::Environment(_) => debug_panic!("environment files have no settings"),
+            Self::Folder(folder_file) => folder_file.request.settings = settings,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +185,8 @@ impl Default for ConfigFileMeta {
 pub struct RequestSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth: Option<RequestAuth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<RequestSettings>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<Variable>,
 }
@@ -327,6 +345,7 @@ mod tests {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -362,6 +381,7 @@ mod tests {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "1".to_string(),

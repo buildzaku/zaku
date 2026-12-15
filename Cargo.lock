@@ -1339,8 +1339,51 @@ version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a373e3602691c3cdea496d2f0ee5935151e6168fe87739483c463db1b2f2f87"
 dependencies = [
+ "percent-encoding",
  "time",
  "version_check",
+]
+
+[[package]]
+name = "cookie_store"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15b2c103cf610ec6cae3da84a766285b42fd16aad564758459e6ecf128c75206"
+dependencies = [
+ "cookie",
+ "document-features",
+ "idna",
+ "indexmap",
+ "log",
+ "serde",
+ "serde_derive",
+ "time",
+ "url",
+]
+
+[[package]]
+name = "cookies_editor"
+version = "0.0.0"
+dependencies = [
+ "actions",
+ "anyhow",
+ "cookie",
+ "cookie_store",
+ "db",
+ "editor",
+ "fs",
+ "gpui",
+ "jiff",
+ "log",
+ "project",
+ "serde_json",
+ "settings",
+ "theme",
+ "ui",
+ "url",
+ "util 0.0.0",
+ "util_macros 0.0.0",
+ "workspace",
 ]
 
 [[package]]
@@ -6027,6 +6070,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "collections 0.0.0",
+ "cookie_store",
  "fs",
  "futures",
  "git",
@@ -6036,11 +6080,13 @@ dependencies = [
  "log",
  "path 0.0.0",
  "project_config_buffer",
+ "psl",
  "request_buffer",
  "serde_json",
  "sum_tree",
  "text",
  "tokio",
+ "url",
  "util 0.0.0",
  "util_macros 0.0.0",
  "which",
@@ -6145,9 +6191,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.261"
+version = "2.1.276"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3058f918351d1ee290ff4e70243e419b33269dcb83bc8cd46c5afa8a97a90012"
+checksum = "0ba9e896b2b7fc423fa1a62cd6445ff72757bb8aae68aaa27f5ae93624a175a1"
 dependencies = [
  "psl-types",
 ]
@@ -8991,6 +9037,7 @@ dependencies = [
  "app_version",
  "client",
  "db",
+ "fs",
  "futures",
  "gpui",
  "hex",
@@ -8998,6 +9045,7 @@ dependencies = [
  "log",
  "metadata",
  "parking_lot",
+ "project",
  "serde",
  "serde_json",
  "settings",
@@ -9005,6 +9053,7 @@ dependencies = [
  "smol",
  "telemetry",
  "tempfile",
+ "theme",
  "ui",
  "util 0.0.0",
  "which",
@@ -10381,6 +10430,7 @@ dependencies = [
  "clap",
  "client",
  "command_palette",
+ "cookies_editor",
  "crash_diagnostics",
  "db",
  "editor",

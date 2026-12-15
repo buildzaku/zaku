@@ -24,6 +24,7 @@ test = ["gpui/test-support", "language/test", "worktree/test"]
 [dependencies]
 anyhow = { workspace = true }
 collections = { workspace = true }
+cookie_store = { workspace = true }
 fs = { workspace = true }
 futures = { workspace = true }
 git = { workspace = true }
@@ -32,10 +33,12 @@ language = { workspace = true }
 log = { workspace = true }
 path = { workspace = true }
 project_config_buffer = { workspace = true }
+psl = { workspace = true }
 request_buffer = { workspace = true }
 sum_tree = { workspace = true }
 text = { workspace = true }
 tokio = { workspace = true }
+url = { workspace = true }
 util = { workspace = true }
 which = { workspace = true }
 worktree = { workspace = true }

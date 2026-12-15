@@ -13,12 +13,14 @@ use gpui::{
 use std::{borrow::Cow, io::IsTerminal, path::Path, sync::Arc};
 
 use ::settings::{SettingsStore, ThemeAppearanceMode, initial_user_keymap, initial_user_settings};
+use cookies_editor::CookiesButton;
 use project_panel::ProjectPanel;
 use response_panel::ResponsePanel;
 use system_specs::SystemSpecs;
 use theme::{ActiveTheme, Appearance, ThemeSettings};
 use title_bar::TitleBar;
 use ui::StyledTypography;
+use updater::UpdateVersion;
 use variables_panel::VariablesPanel;
 use workspace::{
     AppState, Breadcrumbs, CloseIntent, DockPosition, OpenMode, Panel, Root, SessionWorkspace,
@@ -131,6 +133,13 @@ pub fn init(cx: &mut App) {
 
         let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
         workspace.add_panel(response_panel, DockPosition::Bottom, window, cx);
+
+        let update_version = UpdateVersion::new(workspace, window, cx);
+        let cookies_button = cx.new(|_| CookiesButton::new(workspace));
+        workspace.status_bar().update(cx, |status_bar, cx| {
+            status_bar.add_left_item(update_version, window, cx);
+            status_bar.add_right_item(cookies_button, window, cx);
+        });
 
         let app_state = workspace.app_state().clone();
         workspace

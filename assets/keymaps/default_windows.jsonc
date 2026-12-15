@@ -57,7 +57,8 @@
       "ctrl-shift-e": "project_panel::ToggleFocus",
       "ctrl-shift-v": "variables_panel::ToggleFocus",
       "ctrl-shift-r": "response_panel::ToggleFocus",
-      "ctrl-k ctrl-e": "environment_selector::Toggle"
+      "ctrl-k ctrl-e": "environment_selector::Toggle",
+      "ctrl-k ctrl-c": "zaku::OpenCookies"
     }
   },
   {
@@ -142,6 +143,14 @@
     "use_key_equivalents": true,
     "bindings": {
       "space": "variables_panel::Open"
+    }
+  },
+  {
+    "context": "CookiesEditor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "ctrl-f": "search::FocusSearch",
+      "ctrl-n": "cookies_editor::OpenAddCookieModal"
     }
   },
   {

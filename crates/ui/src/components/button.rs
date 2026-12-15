@@ -275,6 +275,7 @@ pub struct Button {
     base: ButtonLike,
     text: SharedString,
     text_color: Option<Color>,
+    hover_text_color: Option<Color>,
     text_size: Option<TextSize>,
     start_icon: Option<Icon>,
     end_icon: Option<Icon>,
@@ -289,6 +290,7 @@ impl Button {
             base: ButtonLike::new(id.clone()),
             text: text.into(),
             text_color: None,
+            hover_text_color: None,
             text_size: None,
             start_icon: None,
             end_icon: None,
@@ -301,6 +303,11 @@ impl Button {
 
     pub fn color(mut self, text_color: impl Into<Option<Color>>) -> Self {
         self.text_color = text_color.into();
+        self
+    }
+
+    pub fn hover_color(mut self, hover_text_color: impl Into<Option<Color>>) -> Self {
+        self.hover_text_color = hover_text_color.into();
         self
     }
 
@@ -419,11 +426,16 @@ impl RenderOnce for Button {
             self.text_color
                 .map_or(style.text_color, |color| color.color(cx))
         };
+        let hover_text_color = self
+            .hover_text_color
+            .filter(|_| !self.base.disabled)
+            .map(|color| color.color(cx));
 
         let text_size = self.text_size.unwrap_or_default();
 
         self.base.child(
             gpui::div()
+                .id("label")
                 .flex()
                 .items_center()
                 .justify_center()
@@ -439,6 +451,9 @@ impl RenderOnce for Button {
                     })
                 })
                 .text_color(text_color)
+                .when_some(hover_text_color, |this, color| {
+                    this.group_hover("button-like", |style| style.text_color(color))
+                })
                 .when_some(self.font_weight, |this, weight| this.font_weight(weight))
                 .when_some(self.start_icon, |this, icon| this.child(icon))
                 .child(

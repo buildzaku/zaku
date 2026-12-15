@@ -3,13 +3,15 @@ use indoc::indoc;
 use language::LanguageRegistry;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
+use url::Url;
 
 use collections::BTreeMap;
 use fs::{Fs, RemoveOptions, TempFs};
 use path::{PathStyle, RelPath, rel_path};
 use project::{
     Project, ProjectConfigBuffer, ProjectEvent, ProjectItem, ProjectPath, RequestBuffer,
-    RequestBufferEvent, project_config_store::RequestAuthScope,
+    RequestBufferEvent,
+    project_config_store::{RequestScope, ResolvedRequestSettings, ResolvedSetting},
 };
 use util_macros::path;
 use worktree::{
@@ -132,6 +134,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -185,6 +188,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "1".to_string(),
@@ -302,6 +306,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -395,6 +400,7 @@ async fn test_project_config_files(cx: &mut TestAppContext) {
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "user_id".to_string(),
                         value: "3".to_string(),
@@ -743,7 +749,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("req1.toml")),
             }),
             Some((
-                RequestAuthScope::Project,
+                RequestScope::Project,
                 &RequestAuth::Bearer {
                     token: "{{token}}".to_string(),
                     prefix: None,
@@ -756,7 +762,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("foo/req2.toml")),
             }),
             Some((
-                RequestAuthScope::Folder(rel_path("foo").into()),
+                RequestScope::Folder(rel_path("foo").into()),
                 &RequestAuth::Basic {
                     username: "{{username}}".to_string(),
                     password: "{{password}}".to_string(),
@@ -769,7 +775,7 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("foo/bar/req3.toml")),
             }),
             Some((
-                RequestAuthScope::Folder(rel_path("foo/bar").into()),
+                RequestScope::Folder(rel_path("foo/bar").into()),
                 &RequestAuth::None
             ))
         );
@@ -779,12 +785,181 @@ async fn test_inherited_auth_for_path(cx: &mut TestAppContext) {
                 path: Arc::from(rel_path("foo/baz/req4.toml")),
             }),
             Some((
-                RequestAuthScope::Folder(rel_path("foo").into()),
+                RequestScope::Folder(rel_path("foo").into()),
                 &RequestAuth::Basic {
                     username: "{{username}}".to_string(),
                     password: "{{password}}".to_string(),
                 }
             ))
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_inherited_settings_for_path(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let temp_fs = TempFs::new(cx.executor());
+    temp_fs.insert_tree(
+        path!("project"),
+        json!({
+            ".zaku": {
+                "project.toml": indoc! {"
+                    [meta]
+                    version = 1
+
+                    [request]
+                    settings = { send_cookies = false }
+                "},
+            },
+            "foo": {
+                ".zaku": {
+                    "folder.toml": indoc! {"
+                        [meta]
+                        version = 1
+
+                        [request]
+                        settings = { store_cookies = false }
+                    "},
+                },
+                "bar": {
+                    ".zaku": {
+                        "folder.toml": indoc! {"
+                            [meta]
+                            version = 1
+
+                            [request]
+                            settings = { send_cookies = true }
+                        "},
+                    },
+                    "req3.toml": "",
+                },
+                "baz": {
+                    "req4.toml": "",
+                },
+                "req2.toml": "",
+            },
+            "req1.toml": "",
+        }),
+    );
+
+    let project_path = temp_fs.path().join(path!("project"));
+    let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+    let root_worktree = project.update(cx, |project, cx| project.root_worktree(cx).unwrap());
+    let worktree_id = root_worktree.read_with(cx, |worktree, _| worktree.id());
+    cx.run_until_parked();
+
+    project.read_with(cx, |project, cx| {
+        let project_config_store = project.project_config_store().read(cx);
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("req1.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Project),
+                },
+                store_cookies: ResolvedSetting {
+                    value: true,
+                    scope: None,
+                },
+            }
+        );
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/req2.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Project),
+                },
+                store_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Folder(rel_path("foo").into())),
+                },
+            }
+        );
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/bar/req3.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: true,
+                    scope: Some(RequestScope::Folder(rel_path("foo/bar").into())),
+                },
+                store_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Folder(rel_path("foo").into())),
+                },
+            }
+        );
+        assert_eq!(
+            project_config_store.inherited_settings_for_path(&ProjectPath {
+                worktree_id,
+                path: Arc::from(rel_path("foo/baz/req4.toml")),
+            }),
+            ResolvedRequestSettings {
+                send_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Project),
+                },
+                store_cookies: ResolvedSetting {
+                    value: false,
+                    scope: Some(RequestScope::Folder(rel_path("foo").into())),
+                },
+            }
+        );
+    });
+}
+
+#[gpui::test]
+async fn test_cookie_store_public_suffix(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+
+    let temp_fs = TempFs::new(cx.executor());
+    temp_fs.insert_tree(path!("project"), json!({}));
+
+    let project_path = temp_fs.path().join(path!("project"));
+    let project = Project::test_new(temp_fs.clone(), &project_path, cx).await;
+    let app_url = Url::parse("https://zaku.workers.dev/").unwrap();
+    let other_url = Url::parse("https://other.workers.dev/").unwrap();
+    let suffix_url = Url::parse("https://workers.dev/").unwrap();
+
+    project.update(cx, |project, cx| {
+        project.cookie_store().update(cx, |cookie_store, cx| {
+            cookie_store.store_response_cookies(
+                [
+                    "shared=1; Domain=.workers.dev",
+                    "app=2; Domain=zaku.workers.dev",
+                ],
+                &app_url,
+                cx,
+            );
+            cookie_store.store_response_cookies(["suffix=3; Domain=workers.dev"], &suffix_url, cx);
+        });
+    });
+
+    project.read_with(cx, |project, cx| {
+        let cookie_store = project.cookie_store().read(cx);
+        assert_eq!(
+            cookie_store.request_cookies(&app_url).collect::<Vec<_>>(),
+            vec![("app", "2")]
+        );
+        assert_eq!(
+            cookie_store.request_cookies(&other_url).collect::<Vec<_>>(),
+            Vec::<(&str, &str)>::new()
+        );
+        assert_eq!(
+            cookie_store
+                .request_cookies(&suffix_url)
+                .collect::<Vec<_>>(),
+            vec![("suffix", "3")]
         );
     });
 }
@@ -1049,6 +1224,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -1100,6 +1276,7 @@ async fn test_find_or_create_worktree_replaces_config_files(cx: &mut TestAppCont
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "http://localhost:4321".to_string(),
@@ -1173,6 +1350,7 @@ async fn test_find_or_create_worktree_does_not_miss_initial_scan(cx: &mut TestAp
                 },
                 request: RequestSection {
                     auth: None,
+                    settings: None,
                     variables: vec![Variable {
                         name: "base_url".to_string(),
                         value: "https://api.zaku.dev".to_string(),
@@ -1375,6 +1553,7 @@ async fn test_edit_request_buffer_while_it_reloads(cx: &mut TestAppContext) {
             auth: None,
             headers: vec![],
             body: None,
+            settings: None,
         },
     });
     buffer.update(cx, |buffer, cx| {
@@ -1440,6 +1619,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     auth: None,
                     headers: vec![],
                     body: None,
+                    settings: None,
                 },
             }),
             cx,
@@ -1461,6 +1641,7 @@ async fn test_edit_request_buffer_while_it_saves(cx: &mut TestAppContext) {
                     auth: None,
                     headers: vec![],
                     body: None,
+                    settings: None,
                 },
             }),
             cx,

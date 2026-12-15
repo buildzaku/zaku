@@ -1592,7 +1592,7 @@ impl Editor {
         self.select_to_vertical(offset, window, cx);
     }
 
-    fn select_all(
+    pub fn select_all(
         &mut self,
         _: &actions::editor::SelectAll,
         window: &mut Window,

@@ -42,6 +42,8 @@ pub struct RequestFileHttp {
     pub headers: Vec<RequestFileHeader>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<RequestFileBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<RequestSettings>,
 }
 
 impl Default for RequestFileHttp {
@@ -53,6 +55,7 @@ impl Default for RequestFileHttp {
             auth: None,
             headers: Vec::new(),
             body: None,
+            settings: None,
         }
     }
 }
@@ -197,6 +200,54 @@ impl RequestAuthType {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_cookies: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_cookies: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumIter)]
+pub enum RequestSetting {
+    SendCookies,
+    StoreCookies,
+}
+
+impl RequestSetting {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::SendCookies => "Automatically send cookies",
+            Self::StoreCookies => "Automatically store cookies",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::SendCookies => {
+                "Attach matching cookies from the cookie jar. Your own Cookie header is always sent."
+            }
+            Self::StoreCookies => {
+                "Save cookies from Set-Cookie response headers into the cookie jar."
+            }
+        }
+    }
+
+    pub fn value(&self, settings: &RequestSettings) -> Option<bool> {
+        match self {
+            Self::SendCookies => settings.send_cookies,
+            Self::StoreCookies => settings.store_cookies,
+        }
+    }
+
+    pub fn set_value(&self, settings: &mut RequestSettings, value: Option<bool>) {
+        match self {
+            Self::SendCookies => settings.send_cookies = value,
+            Self::StoreCookies => settings.store_cookies = value,
+        }
+    }
+}
+
 pub fn parse_request_file(contents: &str) -> RequestFileState {
     match toml::from_str::<RequestFile>(contents) {
         Ok(request_file) => RequestFileState::Parsed(request_file),
@@ -251,7 +302,7 @@ mod tests {
                 type = "json",
                 data = """
             {
-              "hello": "world"
+              "query": "zaku"
             }"""
             }
         "#});
@@ -298,10 +349,11 @@ mod tests {
                     body: Some(RequestFileBody::Json {
                         data: indoc! {r#"
                             {
-                              "hello": "world"
+                              "query": "zaku"
                             }"#}
                         .to_string(),
                     }),
+                    settings: None,
                 },
             })
         );
@@ -349,10 +401,11 @@ mod tests {
                 body: Some(RequestFileBody::Json {
                     data: indoc! {r#"
                         {
-                          "hello": "world"
+                          "query": "zaku"
                         }"#}
                     .to_string(),
                 }),
+                settings: None,
             },
         };
 
@@ -377,7 +430,7 @@ mod tests {
               type = "json",
               data = """
             {
-              "hello": "world"
+              "query": "zaku"
             }"""
             }
         "#};
@@ -455,6 +508,7 @@ mod tests {
                         },
                     ],
                 }),
+                settings: None,
             },
         };
 
@@ -507,6 +561,7 @@ mod tests {
                 auth: None,
                 headers: Vec::new(),
                 body: Some(RequestFileBody::FormUrlEncoded { data: Vec::new() }),
+                settings: None,
             },
         };
 
@@ -544,6 +599,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -578,6 +634,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -612,6 +669,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -646,6 +704,7 @@ mod tests {
                 }),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -677,6 +736,7 @@ mod tests {
                 auth: Some(RequestAuth::None),
                 headers: Vec::new(),
                 body: None,
+                settings: None,
             },
         };
 
@@ -689,6 +749,92 @@ mod tests {
             method = "GET"
             url = "https://api.zaku.dev/users/1"
             auth = { type = "none" }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+    }
+
+    #[gpui::test]
+    async fn test_request_settings_round_trip() {
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "POST".to_string(),
+                url: "https://api.zaku.dev/search".to_string(),
+                params: Vec::new(),
+                auth: None,
+                headers: Vec::new(),
+                body: Some(RequestFileBody::Json {
+                    data: indoc! {r#"
+                        {
+                          "query": "zaku"
+                        }"#}
+                    .to_string(),
+                }),
+                settings: Some(RequestSettings {
+                    send_cookies: Some(false),
+                    store_cookies: Some(false),
+                }),
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "POST"
+            url = "https://api.zaku.dev/search"
+            body = {
+              type = "json",
+              data = """
+            {
+              "query": "zaku"
+            }"""
+            }
+            settings = { send_cookies = false, store_cookies = false }
+        "#};
+
+        assert_eq!(serialized, expected);
+        assert_eq!(
+            parse_request_file(&serialized),
+            RequestFileState::Parsed(request_file)
+        );
+
+        let request_file = RequestFile {
+            meta: RequestFileMeta {
+                version: SCHEMA_VERSION,
+            },
+            http: RequestFileHttp {
+                method: "GET".to_string(),
+                url: "https://api.zaku.dev/users/1".to_string(),
+                params: Vec::new(),
+                auth: None,
+                headers: Vec::new(),
+                body: None,
+                settings: Some(RequestSettings {
+                    send_cookies: None,
+                    store_cookies: Some(true),
+                }),
+            },
+        };
+
+        let serialized = crate::to_pretty_toml(&request_file).await.unwrap();
+        let expected = indoc! {r#"
+            [meta]
+            version = 1
+
+            [http]
+            method = "GET"
+            url = "https://api.zaku.dev/users/1"
+            settings = { store_cookies = true }
         "#};
 
         assert_eq!(serialized, expected);

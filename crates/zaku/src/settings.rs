@@ -118,7 +118,7 @@ pub fn handle_keymap_file_changes(
         .detach();
     }
 
-    load_default_keymap(cx);
+    ::settings::load_default_keymap(cx);
 
     let error_notification_id = NotificationId::unique::<KeymapErrorNotification>();
     let migration_notification_id = NotificationId::unique::<KeymapMigrationErrorNotification>();
@@ -189,25 +189,11 @@ pub fn handle_keymap_file_changes(
 
 fn reload_keymaps(cx: &mut App, user_key_bindings: Vec<KeyBinding>) {
     cx.clear_key_bindings();
-    load_default_keymap(cx);
+    ::settings::load_default_keymap(cx);
     cx.bind_keys(user_key_bindings);
 
     let menus = crate::app_menu(cx);
     cx.set_menus(menus);
-}
-
-fn load_default_keymap(cx: &mut App) {
-    #[cfg(target_os = "linux")]
-    let asset_path = "keymaps/default_linux.jsonc";
-
-    #[cfg(target_os = "macos")]
-    let asset_path = "keymaps/default_macos.jsonc";
-
-    #[cfg(target_os = "windows")]
-    let asset_path = "keymaps/default_windows.jsonc";
-
-    let key_bindings = KeymapFile::load_asset(asset_path, cx).expect("default keymap should load");
-    cx.bind_keys(key_bindings);
 }
 
 fn sync_settings_error_notification(result: &SettingsLoadResult, cx: &mut App) -> bool {

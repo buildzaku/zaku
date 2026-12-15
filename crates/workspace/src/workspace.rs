@@ -64,7 +64,7 @@ use http_client::{FakeHttpClient, HttpClientWithUrl, StatusCode};
 use language::LanguageRegistry;
 use metadata::ZAKU_IDENTIFIER;
 use project::{
-    Project, ProjectEntryId, ProjectEvent, ProjectPath,
+    Project, ProjectEntryId, ProjectEvent, ProjectPath, cookie_store::CookieStoreEvent,
     project_config_store::ProjectConfigStoreEvent,
 };
 use session::AppSession;
@@ -1238,6 +1238,7 @@ pub struct Workspace {
     _items_serializer: Task<anyhow::Result<()>>,
     _project_subscription: Subscription,
     _project_config_store_subscription: Subscription,
+    _cookie_store_subscription: Subscription,
     _window_activation_subscription: Subscription,
     _window_bounds_subscription: Subscription,
     _window_appearance_subscription: Subscription,
@@ -1450,6 +1451,14 @@ impl Workspace {
                         .update(cx, |project_config_store, cx| {
                             project_config_store.activate_environment(Some(environment), cx);
                         });
+                });
+            }
+
+            if let Some(serialized_workspace) = serialized_workspace.as_ref() {
+                project.update(cx, |project, cx| {
+                    project.cookie_store().update(cx, |cookie_store, cx| {
+                        cookie_store.set_cookies(serialized_workspace.cookies.clone(), cx);
+                    });
                 });
             }
 
@@ -2218,6 +2227,14 @@ impl Workspace {
                     .session_id
                     .as_ref()
                     .map(|_| window.window_handle().window_id().as_u64()),
+                cookies: self
+                    .project
+                    .read(cx)
+                    .cookie_store()
+                    .read(cx)
+                    .cookies()
+                    .cloned()
+                    .collect(),
             };
 
             let workspace_db = WorkspaceDb::global(cx);
@@ -2456,6 +2473,17 @@ impl Workspace {
             },
         );
 
+        let cookie_store = project.read(cx).cookie_store().clone();
+        let cookie_store_subscription = cx.subscribe_in(
+            &cookie_store,
+            window,
+            |workspace: &mut Workspace, _, event, window, cx| match event {
+                CookieStoreEvent::CookiesChanged => {
+                    workspace.serialize_workspace(window, cx);
+                }
+            },
+        );
+
         let left_dock = cx.new(|cx| Dock::new(DockPosition::Left, weak_handle.clone(), window, cx));
         let bottom_dock =
             cx.new(|cx| Dock::new(DockPosition::Bottom, weak_handle.clone(), window, cx));
@@ -2522,6 +2550,7 @@ impl Workspace {
             _items_serializer: items_serializer,
             _project_subscription: project_subscription,
             _project_config_store_subscription: project_config_store_subscription,
+            _cookie_store_subscription: cookie_store_subscription,
             _window_activation_subscription: window_activation_subscription,
             _window_bounds_subscription: window_bounds_subscription,
             _window_appearance_subscription: window_appearance_subscription,
@@ -4771,6 +4800,7 @@ mod tests {
                 display: None,
                 session_id: None,
                 window_id: None,
+                cookies: Vec::new(),
             })
             .await;
 
@@ -4824,6 +4854,7 @@ mod tests {
                 display: None,
                 session_id: None,
                 window_id: None,
+                cookies: Vec::new(),
             })
             .await;
         workspace_db
