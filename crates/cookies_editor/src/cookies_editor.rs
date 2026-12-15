@@ -778,26 +778,11 @@ impl Render for CookiesEditor {
                                     )
                                     .size(ui::rems_from_px(12.0_f32)),
                                 ),
-                        ),
-                )
-            })
-            .child(content)
-            .when(has_project, |this| {
-                this.child(
-                    gpui::div()
-                        .flex()
-                        .flex_none()
-                        .justify_end()
-                        .w_full()
-                        .px_3()
-                        .py_2()
-                        .border_t_1()
-                        .border_color(border)
-                        .bg(panel_tab_bar_background)
+                        )
                         .child(
                             Button::new("clear-all-cookies", "Clear All Cookies")
                                 .variant(ButtonVariant::OutlinedGhost)
-                                .size(ButtonSize::Medium)
+                                .size(ButtonSize::Large)
                                 .disabled(!has_cookies)
                                 .on_click(cx.listener(|cookies_editor, _, window, cx| {
                                     cookies_editor.clear_cookies(None, window, cx);
@@ -805,6 +790,7 @@ impl Render for CookiesEditor {
                         ),
                 )
             })
+            .child(content)
     }
 }
 
