@@ -590,6 +590,7 @@ mod macos {
             let thread = unsafe { *thread };
 
             if thread != current {
+                #[expect(deprecated, reason = "thread_suspend2 requires macOS 26.4 or later")]
                 // SAFETY: `thread` is a valid thread port returned by `task_threads`.
                 let result = unsafe { mach2::thread_act::thread_suspend(thread) };
                 if result != mach2::kern_return::KERN_SUCCESS {
@@ -625,6 +626,7 @@ mod macos {
             let thread = unsafe { *thread };
 
             if thread != current {
+                #[expect(deprecated, reason = "thread_resume2 requires macOS 26.4 or later")]
                 // SAFETY: `thread` is a valid thread port returned by `task_threads`.
                 let result = unsafe { mach2::thread_act::thread_resume(thread) };
                 if result != mach2::kern_return::KERN_SUCCESS {

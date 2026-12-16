@@ -82,14 +82,17 @@ publish = false
 # External crates
 ##################################################
 anyhow = { version = "1.0" }
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "notification"] }
-async-lock = { version = "3.4" }
-async-process = { version = "2.5" }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "notification"] }
+async-lock = { version = "3.5" }
+async-process = { version = "2.6" }
 async-trait = { version = "0.1" }
 base64 = { version = "0.23" }
-bytes = { version = "1.11" }
+bytes = { version = "1.12" }
 clap = { version = "4.6", features = ["derive"] }
-clock = { git = "https://github.com/zed-industries/zed", rev = "e4fa164225", package = "clock" }
+clock = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "6bc3a7c384fa7d639a694c73f2418e7ee4010b2f"
+}
 cookie = { version = "0.18" }
 cookie_store = {
   version = "0.22",
@@ -98,50 +101,57 @@ cookie_store = {
 }
 crash-handler = { version = "0.8" }
 derive_more = { version = "2.1", features = ["deref", "deref_mut"] }
-dirs = { version = "6.0" }
+dirs = { version = "7.0" }
 dunce = { version = "1.0" }
 embed-resource = { version = "3.0" }
 futures = { version = "0.3" }
-fuzzy = { git = "https://github.com/zed-industries/zed", rev = "e4fa164225", package = "fuzzy" }
+fuzzy = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "6bc3a7c384fa7d639a694c73f2418e7ee4010b2f"
+}
 fuzzy_nucleo = {
   git = "https://github.com/zed-industries/zed",
-  rev = "e4fa164225",
-  package = "fuzzy_nucleo"
+  rev = "6bc3a7c384fa7d639a694c73f2418e7ee4010b2f"
 }
-gpui = { git = "https://github.com/zed-industries/zed", rev = "e4fa164225", package = "gpui" }
+gpui = {
+  git = "https://github.com/zed-industries/gpui",
+  rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e"
+}
 gpui_platform = {
-  git = "https://github.com/zed-industries/zed",
-  rev = "e4fa164225",
-  package = "gpui_platform"
+  git = "https://github.com/zed-industries/gpui",
+  rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e"
+}
+gpui_sum_tree = {
+  git = "https://github.com/zed-industries/gpui",
+  rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e"
 }
 gpui_util = {
-  git = "https://github.com/zed-industries/zed",
-  rev = "e4fa164225",
-  package = "gpui_util"
+  git = "https://github.com/zed-industries/gpui",
+  rev = "ae352876787d0f3ec39592b7ba8fc6186eb4700e"
 }
 hex = { version = "0.4" }
-http = { version = "1.5" }
-http-body = { version = "1.0" }
+http = { version = "1.6" }
+http-body = { version = "1.1" }
 ignore = { version = "0.4" }
 imara-diff = { version = "0.2" }
-indexmap = { version = "2.14", features = ["serde"] }
+indexmap = { version = "2.15", features = ["serde"] }
 indoc = { version = "2.0" }
 inventory = { version = "0.3" }
 is_executable = { version = "1.0" }
-itertools = { version = "0.14" }
-jiff = { version = "1.0" }
+itertools = { version = "0.16" }
+jiff = { version = "1.1" }
 jsonc-parser = {
-  version = "0.32",
+  version = "0.34",
   features = ["cst", "error_unicode_width", "serde", "serde_json"]
 }
 junkyard = { version = "0.1" }
 libc = { version = "0.2" }
-libsqlite3-sys = { version = "0.38", features = ["bundled"] }
+libsqlite3-sys = { version = "0.41", features = ["bundled"] }
 log = { version = "0.4" }
-mach2 = { version = "0.6" }
+mach2 = { version = "0.8" }
 mimalloc = { version = "0.1" }
 minidumper = { version = "0.11" }
-notify = { version = "8.2" }
+notify = { version = "9.0" }
 num-traits = { version = "0.2" }
 objc2 = { version = "0.6" }
 objc2-foundation = {
@@ -152,29 +162,27 @@ objc2-foundation = {
 ordered-float = { version = "5.5" }
 oxc_allocator = {
   git = "https://github.com/oxc-project/oxc",
-  rev = "ca7104f775",
-  package = "oxc_allocator"
+  rev = "c5f5c29cafce0bc9f4a065d265cd0f225112a84b"
 }
 oxc_formatter_json = {
   git = "https://github.com/oxc-project/oxc",
-  rev = "ca7104f775",
-  package = "oxc_formatter_json"
+  rev = "c5f5c29cafce0bc9f4a065d265cd0f225112a84b"
 }
 palette = { version = "0.7", default-features = false, features = ["std"] }
-parking_lot = { version = "0.12" }
+parking_lot = { version = "0.13" }
 pciid-parser = { version = "0.8" }
 pretty_assertions = { version = "1.4", features = ["unstable"] }
 proc-macro2 = { version = "1.0" }
 psl = { version = "2.1" }
 quote = { version = "1.0" }
 rand = { version = "0.10" }
-regex = { version = "1.12" }
+regex = { version = "1.13" }
 reqwest = {
   version = "0.13",
   default-features = false,
   features = ["charset", "http2", "multipart", "rustls", "socks", "stream", "system-proxy"]
 }
-rust-embed = { version = "8.11", features = ["include-exclude"] }
+rust-embed = { version = "8.14", features = ["include-exclude"] }
 rustc-hash = { version = "2.1" }
 schemars = { version = "1.2" }
 scopeguard = { version = "1.2" }
@@ -182,68 +190,62 @@ semver = { version = "1.0", features = ["serde"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = { version = "0.11" }
-smallvec = { version = "1.15" }
+smallvec = { version = "1.16" }
 smol = { version = "2.0" }
 sqlformat = { version = "0.5" }
 streaming-iterator = { version = "0.1" }
 strum = { version = "0.28", features = ["derive"] }
-sum_tree = {
-  git = "https://github.com/zed-industries/zed",
-  rev = "e4fa164225",
-  package = "sum_tree"
-}
-syn = { version = "2.0", features = ["extra-traits", "full", "visit-mut"] }
+syn = { version = "3.0", features = ["full"] }
 sys-locale = { version = "0.3" }
-sysinfo = { version = "0.39" }
+sysinfo = { version = "0.40" }
 tempfile = { version = "3.27" }
 tendril = { version = "0.5" }
-text = { git = "https://github.com/zed-industries/zed", rev = "e4fa164225", package = "text" }
+text = {
+  git = "https://github.com/zed-industries/zed",
+  rev = "6bc3a7c384fa7d639a694c73f2418e7ee4010b2f"
+}
 thread_local = { version = "1.1" }
-tokio = { version = "1.52", features = ["rt", "rt-multi-thread", "sync"] }
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tombi-cache = {
   git = "https://github.com/tombi-toml/tombi",
-  rev = "1938bd3e8",
-  package = "tombi-cache"
+  rev = "9243e8f2d72fe1f7765af95bf51f0d776f9a8419"
 }
 tombi-config = {
   git = "https://github.com/tombi-toml/tombi",
-  rev = "1938bd3e8",
-  package = "tombi-config"
+  rev = "9243e8f2d72fe1f7765af95bf51f0d776f9a8419"
 }
 tombi-formatter = {
   git = "https://github.com/tombi-toml/tombi",
-  rev = "1938bd3e8",
-  package = "tombi-formatter"
+  rev = "9243e8f2d72fe1f7765af95bf51f0d776f9a8419"
 }
 tombi-future = {
   git = "https://github.com/tombi-toml/tombi",
-  rev = "1938bd3e8",
-  package = "tombi-future",
+  rev = "9243e8f2d72fe1f7765af95bf51f0d776f9a8419",
   features = ["native"]
 }
 tombi-schema-store = {
   git = "https://github.com/tombi-toml/tombi",
-  rev = "1938bd3e8",
-  package = "tombi-schema-store",
+  rev = "9243e8f2d72fe1f7765af95bf51f0d776f9a8419",
   default-features = false
 }
-toml = { version = "1.1" }
+toml = { version = "1.2" }
 toml_edit = { version = "0.25", features = ["serde"] }
-tree-sitter = { version = "0.26" }
+tree-sitter = { version = "0.27" }
 tree-sitter-html = { version = "0.23" }
 tree-sitter-json = { version = "0.24" }
 tree-sitter-xml = { version = "0.7" }
 url = { version = "2.5" }
-uuid = { version = "1.24", features = ["v4"] }
+uuid = { version = "1.29", features = ["v4"] }
 which = { version = "8.0" }
 windows = {
-  version = "0.62",
+  version = "0.101",
   features = [
     "Globalization_DateTimeFormatting",
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_IO",
@@ -258,7 +260,7 @@ windows = {
     "Win32_UI_WindowsAndMessaging"
   ]
 }
-zstd = { version = "0.13" }
+zstd = { version = "0.14" }
 
 ##################################################
 # Workspace member crates
@@ -329,8 +331,10 @@ workspace = { path = "crates/workspace" }
 worktree = { path = "crates/worktree" }
 
 [patch.crates-io]
-async-process = { git = "https://github.com/zed-industries/async-process", rev = "0b6d671357" }
-async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c7" }
+async-process = {
+  git = "https://github.com/zed-industries/async-process",
+  rev = "38a7dba2fd347920788adf3d7b69e87b393af757"
+}
 
 [profile.release]
 debug = "limited"

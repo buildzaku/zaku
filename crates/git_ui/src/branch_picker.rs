@@ -931,7 +931,7 @@ impl PickerDelegate for BranchListDelegate {
                     .map(|(index, branch)| StringMatchCandidate::new(index, branch.name()))
                     .collect::<Vec<StringMatchCandidate>>();
                 fuzzy_nucleo::match_strings_async(
-                    &candidates,
+                    Arc::new(candidates),
                     &query,
                     fuzzy_nucleo::StringMatchOptions {
                         max_results: fuzzy_nucleo::MaxResults::limit::<10_000>(),

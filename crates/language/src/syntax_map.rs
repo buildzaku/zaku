@@ -1,4 +1,5 @@
 use anyhow::anyhow;
+use gpui_sum_tree::{Dimensions, Item, SumTree, Summary};
 #[cfg(debug_assertions)]
 use std::cmp::Ordering;
 use std::{
@@ -9,7 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 use streaming_iterator::StreamingIterator;
-use sum_tree::{Dimensions, Item, SumTree, Summary};
 use text::{Anchor, BufferId, Point, Rope, ToOffset, ToPoint};
 use tree_sitter::{Node, ParseOptions, Query, QueryCapture, QueryCaptures, QueryCursor, Tree};
 
@@ -211,7 +211,7 @@ pub struct SyntaxMapCapture<'a> {
 
 struct SyntaxMapCapturesLayer<'a> {
     depth: usize,
-    captures: QueryCaptures<'a, 'a, TextProvider<'a>, &'a [u8]>,
+    captures: QueryCaptures<'a, 'a, 'static, TextProvider<'a>, &'a [u8]>,
     next_capture: Option<QueryCapture<'a>>,
     grammar_index: usize,
     _query_cursor: QueryCursorHandle,
@@ -221,7 +221,7 @@ impl SyntaxMapCapturesLayer<'_> {
     fn advance(&mut self) {
         self.next_capture = self.captures.next().map(|(query_match, capture_index)| {
             *query_match
-                .captures
+                .captures()
                 .get(*capture_index)
                 .expect("capture index should be in bounds")
         });

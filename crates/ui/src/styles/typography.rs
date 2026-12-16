@@ -1,7 +1,9 @@
-use gpui::{App, FontFeatures, Pixels, Rems, SharedString, Window, prelude::*};
-use std::sync::Arc;
+use gpui::{App, FontFeatureTag, FontFeatures, Pixels, Rems, SharedString, Window, prelude::*};
 
 use theme::{ActiveTheme, ThemeSettings};
+
+const TNUM: FontFeatureTag = FontFeatureTag::expect_valid(*b"tnum");
+const PNUM: FontFeatureTag = FontFeatureTag::expect_valid(*b"pnum");
 
 pub trait StyledTypography: Styled + Sized {
     fn font_buffer(self, cx: &App) -> Self {
@@ -22,9 +24,9 @@ pub trait StyledTypography: Styled + Sized {
             .unwrap_or_else(|| &ThemeSettings::get_global(cx).ui_font.features)
             .tag_value_list()
             .to_vec();
-        font_features.retain(|(tag, _)| tag != "tnum" && tag != "pnum");
-        font_features.extend([("tnum".into(), 1), ("pnum".into(), 0)]);
-        self.font_features(FontFeatures(Arc::new(font_features)))
+        font_features.retain(|(tag, _)| *tag != TNUM && *tag != PNUM);
+        font_features.extend([(TNUM, 1), (PNUM, 0)]);
+        self.font_features(FontFeatures::new(font_features))
     }
 
     fn text_ui_size(self, size: TextSize, cx: &App) -> Self {

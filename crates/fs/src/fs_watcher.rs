@@ -1,5 +1,5 @@
 use anyhow::anyhow;
-use notify::{Event, EventKind, RecursiveMode, Watcher as NotifyWatcher};
+use notify::{Config, Event, EventKind, EventKindMask, RecursiveMode, Watcher as NotifyWatcher};
 use parking_lot::Mutex;
 use smol::channel::Sender;
 
@@ -385,7 +385,8 @@ fn handle_event(event: Result<notify::Event, notify::Error>) {
 
 pub fn global<T>(callback: impl FnOnce(&GlobalWatcher) -> T) -> anyhow::Result<T> {
     let result = FS_WATCHER_INSTANCE.get_or_init(|| {
-        notify::recommended_watcher(handle_event).map(|watcher| GlobalWatcher {
+        let config = Config::default().with_event_kinds(EventKindMask::CORE);
+        PlatformWatcher::new(handle_event, config).map(|watcher| GlobalWatcher {
             state: Mutex::new(WatcherState {
                 watchers: HashMap::default(),
                 path_registrations: HashMap::default(),

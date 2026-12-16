@@ -649,7 +649,7 @@ impl EditorElement {
                 );
 
                 window.defer_draw(popover.element, popover_origin, 2, None);
-                if position != itertools::Position::Last {
+                if position.is_first || !position.is_last {
                     let origin =
                         gpui::point(popover_origin.x, popover_origin.y - HOVER_POPOVER_GAP);
                     draw_occluder(size.width, origin, window, cx);
@@ -673,7 +673,7 @@ impl EditorElement {
                     gpui::point(hovered_point.x + popover.horizontal_offset, current_y);
 
                 window.defer_draw(popover.element, popover_origin, 2, None);
-                if position != itertools::Position::Last {
+                if position.is_first || !position.is_last {
                     let origin = gpui::point(popover_origin.x, popover_origin.y + size.height);
                     draw_occluder(size.width, origin, window, cx);
                 }

@@ -401,41 +401,42 @@ fn fail_to_open_window(error: anyhow::Error, error_message: &str, cx: &mut App) 
     cx.set_quit_mode(QuitMode::LastWindowClosed);
     let mut window_options = workspace::build_window_options(None, cx);
     window_options.window_bounds = Some(workspace::default_window_bounds(cx));
-    let error = match cx.open_window(window_options, |window, cx| {
+    let open_window = cx.open_window(window_options, |window, cx| {
         window.activate_window();
         cx.new(|cx| EmptyRoot::new(window, cx))
-    }) {
-        Ok(window) => match window.update(cx, |_, window, cx| {
-            let response = window.prompt(
-                PromptLevel::Critical,
-                message,
-                Some(error_message),
-                &["Exit"],
-                cx,
-            );
+    });
+    let error_message = error_message.to_string();
+    cx.spawn(async move |cx| {
+        let error = match open_window.await {
+            Ok(window) => match window.update(cx, |_, window, cx| {
+                let response = window.prompt(
+                    PromptLevel::Critical,
+                    message,
+                    Some(&error_message),
+                    &["Exit"],
+                    cx,
+                );
 
-            cx.spawn_in(window, async move |_, cx| {
-                response.await?;
-                cx.update(|_, cx| cx.quit())
-            })
-            .detach_and_log_err(cx);
-        }) {
-            Ok(()) => return,
-            Err(prompt_error) => error.context(format!(
-                "failed to show launch failure prompt: {prompt_error:?}"
+                cx.spawn_in(window, async move |_, cx| {
+                    response.await?;
+                    cx.update(|_, cx| cx.quit())
+                })
+                .detach_and_log_err(cx);
+            }) {
+                Ok(()) => return,
+                Err(prompt_error) => error.context(format!(
+                    "failed to show launch failure prompt: {prompt_error:?}"
+                )),
+            },
+            Err(window_error) => error.context(format!(
+                "failed to open launch failure prompt: {window_error:?}"
             )),
-        },
-        Err(window_error) => error.context(format!(
-            "failed to open launch failure prompt: {window_error:?}"
-        )),
-    };
+        };
 
-    eprintln!("Zaku failed to open a window: {error:?}.");
+        eprintln!("Zaku failed to open a window: {error:?}.");
 
-    #[cfg(target_os = "linux")]
-    {
-        let notification_body = error_message.to_string();
-        cx.spawn(async move |_| {
+        #[cfg(target_os = "linux")]
+        {
             let Ok(proxy) = NotificationProxy::new().await else {
                 std::process::exit(1);
             };
@@ -445,7 +446,7 @@ fn fail_to_open_window(error: anyhow::Error, error_message: &str, cx: &mut App) 
                 .add_notification(
                     notification_id,
                     Notification::new("Zaku failed to launch")
-                        .body(Some(notification_body.as_str()))
+                        .body(Some(error_message.as_str()))
                         .priority(Priority::High)
                         .icon(ashpd::desktop::Icon::with_names([
                             "dialog-question-symbolic",
@@ -455,12 +456,9 @@ fn fail_to_open_window(error: anyhow::Error, error_message: &str, cx: &mut App) 
             {
                 eprintln!("Failed to show launch failure notification: {error:?}.");
             }
+        }
 
-            std::process::exit(1);
-        })
-        .detach();
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    std::process::exit(1);
+        std::process::exit(1);
+    })
+    .detach();
 }

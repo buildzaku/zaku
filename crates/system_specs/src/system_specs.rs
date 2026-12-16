@@ -31,12 +31,8 @@ impl SystemSpecs {
         cx: &mut App,
         os_name: String,
         os_version: String,
-    ) -> Task<Self> {
+    ) -> Task<anyhow::Result<Self>> {
         let app_version = metadata::version(cx).to_string();
-        let system = System::new_with_specifics(
-            RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
-        );
-        let memory = system.total_memory();
         let arch = env::consts::ARCH;
         let commit_sha = ZAKU_COMMIT_SHA.to_string();
 
@@ -48,7 +44,12 @@ impl SystemSpecs {
         });
 
         cx.background_spawn(async move {
-            SystemSpecs {
+            let system = System::new_with_specifics(
+                RefreshKind::nothing().with_memory(MemoryRefreshKind::everything()),
+            )?;
+            let memory = system.total_memory();
+
+            anyhow::Ok(SystemSpecs {
                 app_version,
                 os_name,
                 os_version,
@@ -56,7 +57,7 @@ impl SystemSpecs {
                 arch,
                 commit_sha,
                 gpu_specs,
-            }
+            })
         })
     }
 }

@@ -623,7 +623,8 @@ pub fn open_new(app_state: Arc<AppState>, cx: &mut App) -> Task<anyhow::Result<(
             window.activate_window();
 
             cx.new(|cx| Root::new(Workspace::create(workspace_id, app_state, window, cx)))
-        })?;
+        })
+        .await?;
 
         anyhow::Ok(())
     })
@@ -665,7 +666,8 @@ pub fn with_active_or_new_workspace(
                     });
                     Root::new(workspace)
                 })
-            })?;
+            })
+            .await?;
 
             anyhow::Ok(())
         })
@@ -1523,20 +1525,22 @@ impl Workspace {
                     options.window_bounds = window_bounds;
                     options
                 });
-                let window = cx.open_window(window_options, move |window, cx| {
-                    let session_id = app_state.session.read(cx).id().to_string();
-                    let workspace = cx.new(|cx| {
-                        Workspace::new(
-                            Some(workspace_id),
-                            Some(session_id),
-                            app_state,
-                            project,
-                            window,
-                            cx,
-                        )
-                    });
-                    cx.new(|_| Root::new(workspace))
-                })?;
+                let window = cx
+                    .open_window(window_options, move |window, cx| {
+                        let session_id = app_state.session.read(cx).id().to_string();
+                        let workspace = cx.new(|cx| {
+                            Workspace::new(
+                                Some(workspace_id),
+                                Some(session_id),
+                                app_state,
+                                project,
+                                window,
+                                cx,
+                            )
+                        });
+                        cx.new(|_| Root::new(workspace))
+                    })
+                    .await?;
 
                 let workspace = window.update(cx, |root: &mut Root, window, cx| {
                     let workspace = root.workspace().clone();
@@ -3117,6 +3121,7 @@ mod tests {
                     },
                 )
             })
+            .await
             .unwrap();
         root.update(cx, |root, window, cx| {
             root.workspace().update(cx, |workspace, cx| {
@@ -4665,6 +4670,7 @@ mod tests {
                 },
             )
         })
+        .await
         .unwrap();
 
         cx.update(|cx| open_new(app_state, cx)).await.unwrap();
@@ -4722,6 +4728,7 @@ mod tests {
                 },
             )
         })
+        .await
         .unwrap();
 
         let result = cx
@@ -4782,6 +4789,7 @@ mod tests {
                     },
                 )
             })
+            .await
             .unwrap();
         let display_uuid = active_window
             .update(cx, |_, window, cx| {

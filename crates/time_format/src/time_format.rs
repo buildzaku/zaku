@@ -261,10 +261,12 @@ mod macos {
 
 #[cfg(target_os = "windows")]
 mod windows {
+    use anyhow::Context as _;
     use jiff::ZonedDateTime;
-    use windows::{Foundation::DateTime, Globalization::DateTimeFormatting::DateTimeFormatter};
-
-    const UNIX_EPOCH_IN_WINDOWS_TICKS: i64 = 116_444_736_000_000_000;
+    use windows::{
+        Foundation::{DateTime, TimeSpan},
+        Globalization::DateTimeFormatting::DateTimeFormatter,
+    };
 
     pub(crate) fn format_date(timestamp: &ZonedDateTime) -> String {
         format_with_formatter(DateTimeFormatter::ShortDate(), timestamp).unwrap_or_else(|error| {
@@ -285,15 +287,14 @@ mod windows {
         timestamp: &ZonedDateTime,
     ) -> anyhow::Result<String> {
         let formatted = formatter?.Format(to_winrt_datetime(timestamp)?)?;
-        Ok(formatted.to_string())
+        Ok(String::try_from(&formatted)?)
     }
 
     fn to_winrt_datetime(timestamp: &ZonedDateTime) -> anyhow::Result<DateTime> {
-        let universal_time = i64::try_from(timestamp.timestamp().as_nanosecond() / 100)?
-            + UNIX_EPOCH_IN_WINDOWS_TICKS;
-        Ok(DateTime {
-            UniversalTime: universal_time,
-        })
+        let ticks = i64::try_from(timestamp.timestamp().as_nanosecond() / 100)?;
+        DateTime::UNIX_EPOCH
+            .checked_add(TimeSpan::from_ticks(ticks))
+            .context("timestamp should fit in a WinRT DateTime")
     }
 }
 

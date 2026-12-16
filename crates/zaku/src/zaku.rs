@@ -145,15 +145,12 @@ pub fn init(cx: &mut App) {
         workspace
             .register_action(
                 |_, _: &actions::zaku::CopySystemSpecsIntoClipboard, window, cx| {
-                    let specs = SystemSpecs::new(
-                        window,
-                        cx,
-                        client::telemetry::os_name(),
-                        client::telemetry::os_version(),
-                    );
+                    let os_name = client::telemetry::os_name(cx);
+                    let specs =
+                        SystemSpecs::new(window, cx, os_name, client::telemetry::os_version());
 
                     cx.spawn_in(window, async move |_, cx| {
-                        let specs = specs.await.to_string();
+                        let specs = specs.await?.to_string();
 
                         cx.update(|_, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(specs.clone()));
@@ -562,7 +559,8 @@ pub async fn restore_or_create_workspace(
                             Root::new(workspace)
                         })
                     })
-                })?;
+                })
+                .await?;
             }
         }
 
@@ -576,7 +574,8 @@ pub async fn restore_or_create_workspace(
         cx.open_window(window_options, move |window, cx| {
             cx.new(|cx| Root::new(Workspace::create(workspace_id, app_state, window, cx)))
         })
-    })?;
+    })
+    .await?;
 
     Ok(())
 }

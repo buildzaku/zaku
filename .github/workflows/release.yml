@@ -431,6 +431,11 @@ jobs:
           Copy-Item -Path "./.cargo/workflow-config.toml" -Destination "./../.cargo/config.toml"
         shell: pwsh
 
+      - name: "Enable Git long paths (Windows)"
+        if: runner.os == 'Windows'
+        run: git config --system core.longpaths true
+        shell: pwsh
+
       - name: "Install Inno Setup (Windows)"
         if: runner.os == 'Windows'
         env:

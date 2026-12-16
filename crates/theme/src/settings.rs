@@ -1,5 +1,4 @@
 use gpui::{App, Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Global, Pixels, Window};
-use std::sync::Arc;
 
 use settings::{IntoGpui, RegisterSetting};
 
@@ -233,7 +232,7 @@ fn font_fallbacks_from_settings(
 fn font_features_from_settings(features: Option<&settings::FontFeaturesContent>) -> FontFeatures {
     features
         .cloned()
-        .map_or_else(|| FontFeatures(Arc::new(Vec::new())), IntoGpui::into_gpui)
+        .map_or_else(FontFeatures::default, IntoGpui::into_gpui)
 }
 
 fn font_weight_from_settings(weight: Option<settings::FontWeightContent>) -> FontWeight {
