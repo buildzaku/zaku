@@ -10339,7 +10339,7 @@ dependencies = [
 
 [[package]]
 name = "zaku"
-version = "26.2.0-dev"
+version = "27.1.0-dev"
 dependencies = [
  "actions",
  "anyhow",
