@@ -39,8 +39,7 @@ jobs:
 
       - name: "Install Bash (macOS)"
         if: runner.os == 'macOS'
-        run: brew install bash
-        shell: bash
+        uses: ./.github/actions/install-bash
 
       - name: "Setup Cargo config (Linux and macOS)"
         if: runner.os != 'Windows'

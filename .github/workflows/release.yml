@@ -366,7 +366,9 @@ jobs:
             ;;
           esac
 
-          sentry_cli_path="${RUNNER_TEMP}/sentry-cli"
+          bin_dir="${RUNNER_TEMP}/bin"
+          mkdir -p "$bin_dir"
+          sentry_cli_path="${bin_dir}/sentry-cli"
           curl -fsSL "https://downloads.sentry-cdn.com/sentry-cli/${SENTRY_CLI_VERSION}/${artifact}" -o "$sentry_cli_path"
           if [[ "$RUNNER_OS" == "macOS" ]]; then
             sha256=$(shasum -a 256 "$sentry_cli_path")
@@ -380,7 +382,7 @@ jobs:
           fi
 
           chmod +x "$sentry_cli_path"
-          echo "$RUNNER_TEMP" >>"$GITHUB_PATH"
+          echo "$bin_dir" >>"$GITHUB_PATH"
         shell: bash
 
       - name: "Install sentry-cli (Windows)"
@@ -401,7 +403,9 @@ jobs:
               default { throw "Unsupported sentry-cli target: Windows-$env:ARCH" }
           }
 
-          $sentryCliPath = Join-Path $env:RUNNER_TEMP "sentry-cli.exe"
+          $binDir = Join-Path $env:RUNNER_TEMP "bin"
+          New-Item -ItemType Directory -Path $binDir -Force | Out-Null
+          $sentryCliPath = Join-Path $binDir "sentry-cli.exe"
           $url = "https://downloads.sentry-cdn.com/sentry-cli/$env:SENTRY_CLI_VERSION/$artifact"
           Invoke-WebRequest -Uri $url -OutFile $sentryCliPath
           $sha256 = (Get-FileHash -Algorithm SHA256 -Path $sentryCliPath).Hash.ToLowerInvariant()
@@ -409,13 +413,12 @@ jobs:
               throw "Unexpected sentry-cli checksum: $sha256"
           }
 
-          $env:RUNNER_TEMP >> $env:GITHUB_PATH
+          $binDir >> $env:GITHUB_PATH
         shell: pwsh
 
       - name: "Install Bash (macOS)"
         if: runner.os == 'macOS'
-        run: brew install bash
-        shell: bash
+        uses: ./.github/actions/install-bash
 
       - name: "Setup Cargo config (Linux and macOS)"
         if: runner.os != 'Windows'
