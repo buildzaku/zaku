@@ -1,0 +1,39 @@
+name: "Install Bash"
+description: "Install GNU Bash on macOS"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Install Bash"
+      env:
+        GNU_BASH_VERSION: "5.3.20"
+      run: |
+        case "$RUNNER_ARCH" in
+        ARM64)
+          artifact=bash-${GNU_BASH_VERSION}-macos-aarch64
+          expected_sha256=64a4ba1f6a5de6b2d9482115975e396864cd2851c3aa876bbf0255d8a673bc80
+          ;;
+        X64)
+          artifact=bash-${GNU_BASH_VERSION}-macos-x86_64
+          expected_sha256=37d45a6aa36a07503f132044790e4ff1de067d2d8e676649381e08c2275337d8
+          ;;
+        *)
+          echo "::error::Unsupported Bash architecture: $RUNNER_ARCH"
+          exit 1
+          ;;
+        esac
+
+        bin_dir="${RUNNER_TEMP}/bin"
+        mkdir -p "$bin_dir"
+        bash_path="${bin_dir}/bash"
+        curl -fsSL "https://github.com/buildzaku/bash/releases/download/${GNU_BASH_VERSION}/${artifact}" -o "$bash_path"
+        sha256=$(shasum -a 256 "$bash_path")
+        sha256="${sha256%% *}"
+        if [[ "$sha256" != "$expected_sha256" ]]; then
+          echo "::error::Unexpected Bash checksum: $sha256"
+          exit 1
+        fi
+
+        chmod +x "$bash_path"
+        echo "$bin_dir" >>"$GITHUB_PATH"
+      shell: bash
