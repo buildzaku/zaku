@@ -3,6 +3,7 @@ mod update_version;
 pub use update_version::UpdateVersion;
 
 use anyhow::Context as _;
+use app_version::{AppVersion, ReleaseChannel};
 use futures::{AsyncReadExt, AsyncWriteExt, StreamExt};
 #[cfg(target_os = "macos")]
 use gpui::BackgroundExecutor;
@@ -27,7 +28,6 @@ use std::{
 #[cfg(target_os = "linux")]
 use std::{error, fmt};
 
-use app_version::{AppVersion, ReleaseChannel};
 use client::Client;
 use db::kv::KeyValueStore;
 use http_client::{AsyncBody, HttpClient, http::StatusCode};
