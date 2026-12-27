@@ -1,11 +1,11 @@
 use anyhow::anyhow;
+use app_version::AppVersion;
 use gpui::{
     AnyView, App, AppContext, Context, DismissEvent, Empty, Entity, IntoElement, PromptLevel,
     Render, TaskExt, Window,
 };
 use std::sync::Arc;
 
-use app_version::AppVersion;
 use metadata::{ZAKU_NAME, ZAKU_REPOSITORY};
 use ui::{Text, Tooltip, UpdateButton};
 use workspace::{

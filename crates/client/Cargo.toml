@@ -18,7 +18,7 @@ test = ["clock/test-support"]
 
 [dependencies]
 anyhow = { workspace = true }
-app_version = { workspace = true }
+app-version = { workspace = true }
 clock = { workspace = true }
 futures = { workspace = true }
 gpui = { workspace = true }

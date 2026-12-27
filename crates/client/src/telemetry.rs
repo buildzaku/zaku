@@ -1,3 +1,4 @@
+use app_version::{AppVersion, ReleaseChannel};
 use clock::SystemClock;
 use futures::{StreamExt, channel::mpsc};
 use gpui::{App, AppContext, BackgroundExecutor, Task};
@@ -22,7 +23,6 @@ use std::{
 #[cfg(target_os = "windows")]
 use windows::{Wdk::System::SystemServices, Win32::System::SystemInformation::OSVERSIONINFOW};
 
-use app_version::{AppVersion, ReleaseChannel};
 use http_client::{AsyncBody, HttpClient, HttpClientWithUrl, Method, Request, StatusCode};
 use settings::{Settings, SettingsStore};
 use telemetry_events::{Event, EventRequestBody, EventWrapper, FlexibleEvent};

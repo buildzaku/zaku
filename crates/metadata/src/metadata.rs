@@ -1,7 +1,6 @@
+use app_version::AppVersion;
 use gpui::{App, Global};
 use std::env;
-
-use app_version::AppVersion;
 
 pub const ZAKU_NAME: &str = env!("ZAKU_NAME");
 pub const ZAKU_DESCRIPTION: &str = env!("ZAKU_DESCRIPTION");
