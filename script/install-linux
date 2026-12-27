@@ -17,10 +17,9 @@ if [[ $(uname -s) != "Linux" ]]; then
   exit 1
 fi
 
-for cmd in cargo rustc; do
+for cmd in app-version cargo rustc; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Missing required command: $cmd" >&2
-    echo "Run ./script/linux" >&2
     exit 1
   fi
 done
@@ -39,7 +38,7 @@ x86_64 | amd64)
 esac
 
 echo "Building and installing Zaku"
-version=$(cargo app-version show --package zaku)
+version=$(app-version show --package zaku)
 ./script/bundle-linux
 
 target="${arch}-unknown-linux-gnu"

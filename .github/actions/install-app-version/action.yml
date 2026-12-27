@@ -1,0 +1,63 @@
+name: "Install app-version"
+description: "Install app-version on Linux, macOS and Windows"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Install app-version"
+      env:
+        APP_VERSION: "0.1.0"
+      run: |
+        case "${RUNNER_OS}-${RUNNER_ARCH}" in
+        Linux-ARM64)
+          artifact=app-version-aarch64-unknown-linux-gnu.tar.gz
+          expected_sha256=d122ff5e3c7891f2699f3e7c6f075d84505f1e7be77999058ffeecb4c87fb56c
+          ;;
+        Linux-X64)
+          artifact=app-version-x86_64-unknown-linux-gnu.tar.gz
+          expected_sha256=fee80055777cd00d6d9d57e22d591d2a5a4e0d33cfb5494408b3754a5bb6ea8d
+          ;;
+        macOS-ARM64)
+          artifact=app-version-aarch64-apple-darwin.tar.gz
+          expected_sha256=44ef17d019d9dafabe20b3cae62f1090433ad2f8220036b96ffb09920c44bd39
+          ;;
+        macOS-X64)
+          artifact=app-version-x86_64-apple-darwin.tar.gz
+          expected_sha256=45731ea1a4f4cc7f0f101b5bc98f149aa79ab9847188ffa779cbc42da7d546cd
+          ;;
+        Windows-ARM64)
+          artifact=app-version-aarch64-pc-windows-msvc.zip
+          expected_sha256=015839cc6cdb47521920f1b3c93c729d082ff245a050d0430bb4e275d538066e
+          ;;
+        Windows-X64)
+          artifact=app-version-x86_64-pc-windows-msvc.zip
+          expected_sha256=c79225c7765b727fc5f488c111937e327c57a2a8b58365cd7720e232b4d489b3
+          ;;
+        *)
+          echo "::error::Unsupported app-version target: ${RUNNER_OS}-${RUNNER_ARCH}"
+          exit 1
+          ;;
+        esac
+
+        bin_dir="${RUNNER_TEMP}/bin"
+        mkdir -p "$bin_dir"
+        archive_path="${RUNNER_TEMP}/${artifact}"
+        curl -fsSL "https://github.com/buildzaku/app-version/releases/download/${APP_VERSION}/${artifact}" -o "$archive_path"
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          sha256=$(shasum -a 256 <"$archive_path")
+        else
+          sha256=$(sha256sum <"$archive_path")
+        fi
+        sha256="${sha256%% *}"
+        if [[ "$sha256" != "$expected_sha256" ]]; then
+          echo "::error::Unexpected app-version checksum: $sha256"
+          exit 1
+        fi
+
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          7z e "$archive_path" -o"$bin_dir" -r app-version.exe
+        else
+          tar -xzf "$archive_path" -C "$bin_dir" app-version
+        fi
+        echo "$bin_dir" >>"$GITHUB_PATH"
+      shell: bash

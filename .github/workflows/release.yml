@@ -49,6 +49,9 @@ jobs:
         with:
           ref: ${{ inputs.source_sha }}
 
+      - name: "Install app-version"
+        uses: ./.github/actions/install-app-version
+
       - name: "Install cargo-edit"
         uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2.85.10
         with:
@@ -61,15 +64,15 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          source_version=$(cargo app-version show --package zaku)
+          source_version=$(app-version show --package zaku)
           if [[ "$BUMP_YEAR" == "true" ]]; then
-            source_version=$(cargo app-version bump "$source_version" year)
+            source_version=$(app-version bump "$source_version" year)
           fi
-          release_version=$(cargo app-version promote "$source_version" "$CHANNEL")
-          release_long_version=$(cargo app-version show "$release_version" --long)
-          release_branch=$(cargo app-version show "$release_version" --branch)
-          main_version=$(cargo app-version bump "$source_version" minor)
-          main_long_version=$(cargo app-version show "$main_version" --long)
+          release_version=$(app-version promote "$source_version" "$CHANNEL")
+          release_long_version=$(app-version show "$release_version" --long)
+          release_branch=$(app-version show "$release_version" --branch)
+          main_version=$(app-version bump "$source_version" minor)
+          main_long_version=$(app-version show "$main_version" --long)
           main_branch="main-${main_version}"
           source_sha=$(git rev-parse HEAD)
 
@@ -82,7 +85,7 @@ jobs:
             exit 1
           fi
 
-          active_beta_version=$(cargo app-version latest beta --active)
+          active_beta_version=$(app-version latest beta --active)
           if [[ -n "$active_beta_version" ]]; then
             echo "::error::Promote the active beta before creating another release line: $active_beta_version"
             exit 1
@@ -96,7 +99,7 @@ jobs:
           else
             cargo set-version --package zaku --bump release
           fi
-          actual_version=$(cargo app-version show --package zaku)
+          actual_version=$(app-version show --package zaku)
           if [[ "$actual_version" != "$release_version" ]]; then
             echo "::error::Expected Zaku $release_version, found $actual_version"
             exit 1
@@ -112,7 +115,7 @@ jobs:
 
           git restore --source "$source_sha" -- "${files[@]}"
           cargo set-version --package zaku "$main_long_version"
-          actual_version=$(cargo app-version show --package zaku)
+          actual_version=$(app-version show --package zaku)
           if [[ "$actual_version" != "$main_version" ]]; then
             echo "::error::Expected Zaku $main_version, found $actual_version"
             exit 1
@@ -157,6 +160,9 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: "Install app-version"
+        uses: ./.github/actions/install-app-version
+
       - id: verify_tag
         name: "Verify tag"
         run: |
@@ -173,14 +179,14 @@ jobs:
           gpg --batch --import "${release_keys[@]}"
           git verify-tag "$GITHUB_REF_NAME"
 
-          version=$(cargo app-version show --package zaku)
+          version=$(app-version show --package zaku)
           if [[ "$GITHUB_REF_NAME" != "$version" ]]; then
             echo "::error::Release tag $GITHUB_REF_NAME does not match Zaku $version"
             exit 1
           fi
 
-          channel=$(cargo app-version show "$version" --channel)
-          release_branch=$(cargo app-version show "$version" --branch)
+          channel=$(app-version show "$version" --channel)
+          release_branch=$(app-version show "$version" --branch)
           case "$channel" in
           beta)
             prerelease=true
@@ -336,6 +342,9 @@ jobs:
             fi
           done
         shell: bash
+
+      - name: "Install app-version"
+        uses: ./.github/actions/install-app-version
 
       - name: "Install sentry-cli (Linux and macOS)"
         if: runner.os != 'Windows'

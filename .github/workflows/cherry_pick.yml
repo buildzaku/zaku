@@ -56,13 +56,17 @@ jobs:
         with:
           token: ${{ secrets.ZAKU_GITHUB_TOKEN }}
 
+      - name: "Install app-version"
+        if: steps.verify_request.outputs.should_cherry_pick == 'true'
+        uses: ./.github/actions/install-app-version
+
       - id: resolve_branch
         name: "Resolve branch"
         if: steps.verify_request.outputs.should_cherry_pick == 'true'
         env:
           CHANNEL: ${{ steps.verify_request.outputs.channel }}
         run: |
-          branch=$(cargo app-version latest "$CHANNEL" --active --branch)
+          branch=$(app-version latest "$CHANNEL" --active --branch)
           if [[ -z "$branch" ]]; then
             echo "::error::There is no active release for the $CHANNEL channel"
             exit 1

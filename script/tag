@@ -12,7 +12,7 @@ if [[ $# -gt 0 ]]; then
   exit 1
 fi
 
-for cmd in cargo git gpg; do
+for cmd in app-version cargo git gpg; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Missing required command: $cmd" >&2
     exit 1
@@ -29,8 +29,8 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 1
 fi
 
-version=$(cargo app-version show --package zaku)
-channel=$(cargo app-version show "$version" --channel)
+version=$(app-version show --package zaku)
+channel=$(app-version show "$version" --channel)
 case "$channel" in
 beta | stable)
   ;;
@@ -40,7 +40,7 @@ beta | stable)
   ;;
 esac
 
-release_branch=$(cargo app-version show "$version" --branch)
+release_branch=$(app-version show "$version" --branch)
 if [[ "$branch" != "$release_branch" ]]; then
   echo "Checked out branch $branch does not match Zaku $version; expected $release_branch" >&2
   exit 1

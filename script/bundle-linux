@@ -81,9 +81,14 @@ if [[ "$arch" != "$host_arch" ]]; then
   exit 1
 fi
 
+if ! command -v app-version >/dev/null 2>&1; then
+  echo "Missing required command: app-version" >&2
+  exit 1
+fi
+
 target="${arch}-unknown-linux-gnu"
 target_directory="${CARGO_TARGET_DIR:-target}"
-version=$(cargo app-version show --package zaku)
+version=$(app-version show --package zaku)
 
 echo "Compiling Zaku"
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-args=-Wl,--disable-new-dtags,-rpath,\$ORIGIN/../lib" cargo build --release --package zaku --target "$target"

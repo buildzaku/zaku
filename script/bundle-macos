@@ -77,10 +77,15 @@ if [[ "$arch" != "aarch64" && "$arch" != "x86_64" ]]; then
   exit 1
 fi
 
+if ! command -v app-version >/dev/null 2>&1; then
+  echo "Missing required command: app-version" >&2
+  exit 1
+fi
+
 target="${arch}-apple-darwin"
 target_directory="${CARGO_TARGET_DIR:-target}"
-version=$(cargo app-version show --package zaku)
-long_version=$(cargo app-version show --package zaku --long)
+version=$(app-version show --package zaku)
+long_version=$(app-version show --package zaku --long)
 long_version_without_prerelease="${long_version%%-*}"
 cargo_bundle_version=$(cargo bundle --version 2>/dev/null || true)
 if [[ "$cargo_bundle_version" != "cargo-bundle v${CARGO_BUNDLE_VERSION}" ]]; then

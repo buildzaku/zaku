@@ -41,6 +41,9 @@ jobs:
         with:
           ref: ${{ inputs.source_sha }}
 
+      - name: "Install app-version"
+        uses: ./.github/actions/install-app-version
+
       - name: "Install cargo-edit"
         uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2.85.10
         with:
@@ -77,16 +80,16 @@ jobs:
             ;;
           esac
 
-          current_version=$(cargo app-version show --package zaku)
-          release_branch=$(cargo app-version show "$current_version" --branch)
+          current_version=$(app-version show --package zaku)
+          release_branch=$(app-version show "$current_version" --branch)
           if [[ "$TARGET_BRANCH" != "$release_branch" ]]; then
             echo "::error::Release branch $TARGET_BRANCH contains version $current_version"
             exit 1
           fi
 
-          version=$(cargo app-version "$version_operation" "$current_version" "$version_arg")
+          version=$(app-version "$version_operation" "$current_version" "$version_arg")
 
-          active_version=$(cargo app-version latest "$source_channel" --active)
+          active_version=$(app-version latest "$source_channel" --active)
           if [[ -z "$active_version" ]]; then
             echo "::error::There is no active release for the $source_channel channel"
             exit 1
@@ -98,7 +101,7 @@ jobs:
 
           files=(crates/zaku/Cargo.toml Cargo.lock)
           cargo set-version --package zaku --bump "$cargo_bump"
-          actual_version=$(cargo app-version show --package zaku)
+          actual_version=$(app-version show --package zaku)
           if [[ "$actual_version" != "$version" ]]; then
             echo "::error::Expected Zaku $version, found $actual_version"
             exit 1

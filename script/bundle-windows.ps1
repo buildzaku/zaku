@@ -44,6 +44,10 @@ if (-not $Arch) {
     $Arch = $hostArch
 }
 
+if (-not (Get-Command "app-version" -ErrorAction SilentlyContinue)) {
+    throw "Missing required command: app-version"
+}
+
 $target = "$Arch-pc-windows-msvc"
 $targetDirectory = if ($env:CARGO_TARGET_DIR) {
     $env:CARGO_TARGET_DIR
@@ -89,11 +93,11 @@ $developerShell = Join-Path $visualStudioDirectory "Common7/Tools/Launch-VsDevSh
 $visualStudioArch = if ($Arch -ceq "x86_64") { "amd64" } else { "arm64" }
 & $developerShell -Arch $visualStudioArch -HostArch amd64 -SkipAutomaticLocation
 
-$version = cargo app-version show --package zaku
+$version = app-version show --package zaku
 if ($LASTEXITCODE -ne 0 -or -not $version) {
     throw "Could not read the Zaku package version"
 }
-$longVersion = cargo app-version show --package zaku --long
+$longVersion = app-version show --package zaku --long
 if ($LASTEXITCODE -ne 0 -or -not $longVersion) {
     throw "Could not read the long Zaku package version"
 }

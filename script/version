@@ -62,7 +62,7 @@ case "$version_cmd" in
   ;;
 esac
 
-for cmd in cargo gh git; do
+for cmd in app-version cargo gh git; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Missing required command: $cmd" >&2
     exit 1
@@ -94,15 +94,15 @@ if [[ "$local_sha" != "$remote_branch_sha" ]]; then
   exit 1
 fi
 
-current_version=$(cargo app-version show --package zaku)
-release_branch=$(cargo app-version show "$current_version" --branch)
+current_version=$(app-version show --package zaku)
+release_branch=$(app-version show "$current_version" --branch)
 if [[ "$branch" != "$release_branch" ]]; then
   echo "Checked out branch $branch does not match Zaku $current_version; expected $release_branch" >&2
   exit 1
 fi
-target_version=$(cargo app-version "$version_operation" "$current_version" "$version_arg")
+target_version=$(app-version "$version_operation" "$current_version" "$version_arg")
 
-active_version=$(cargo app-version latest "$source_channel" --active)
+active_version=$(app-version latest "$source_channel" --active)
 if [[ -z "$active_version" ]]; then
   echo "There is no active release for the $source_channel channel" >&2
   exit 1
