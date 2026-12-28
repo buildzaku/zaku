@@ -1,17 +1,14 @@
 [package]
 name = "request_buffer"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "request_buffer"
 path = "src/request_buffer.rs"
-
-[lints]
-workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
@@ -19,3 +16,6 @@ fs = { workspace = true }
 gpui = { workspace = true }
 language = { workspace = true }
 worktree = { workspace = true }
+
+[lints]
+workspace = true

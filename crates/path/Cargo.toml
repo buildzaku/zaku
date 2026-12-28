@@ -1,29 +1,29 @@
 [package]
 name = "path"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = []
 
 [lib]
 name = "path"
 path = "src/path.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = []
 
 [dependencies]
 anyhow = { workspace = true }
 dirs = { workspace = true }
 serde = { workspace = true }
 
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 dunce = { workspace = true }
 tendril = { workspace = true }
 
-[dev-dependencies]
-pretty_assertions = { workspace = true }
+[lints]
+workspace = true

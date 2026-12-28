@@ -25,12 +25,14 @@ jobs:
       - name: "Checkout repository"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: "Install shell tools"
-        uses: taiki-e/install-action@6c6fd71fe4fb72c3697d269963d0e15df8adedad # v2.85.10
+      - name: "Install formatting and shell tools"
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: |
+            oxfmt
             shellcheck
             shfmt
+            tombi
 
       - name: "Check shell scripts"
         run: ./script/check-sh --verbose
@@ -43,13 +45,6 @@ jobs:
       - name: "Check PowerShell scripts"
         run: ./script/check-pwsh.ps1 -Verbose
         shell: pwsh
-
-      - name: "Setup pnpm"
-        uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
-        with:
-          version: 11.20.0
-          runtime: node@24.18.1
-          install: false
 
       - name: "Check formatting"
         run: ./script/fmt --check

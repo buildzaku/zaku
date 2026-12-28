@@ -1,17 +1,10 @@
 [package]
 name = "workspace"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
-
-[lib]
-name = "workspace"
-path = "src/workspace.rs"
-
-[lints]
-workspace = true
 
 [features]
 test = [
@@ -25,6 +18,10 @@ test = [
   "settings/test",
   "util/test"
 ]
+
+[lib]
+name = "workspace"
+path = "src/workspace.rs"
 
 [dependencies]
 actions = { workspace = true }
@@ -45,9 +42,9 @@ metadata = { workspace = true }
 parking_lot = { workspace = true }
 path = { workspace = true }
 project = { workspace = true }
-session = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+session = { workspace = true }
 settings = { workspace = true }
 smallvec = { workspace = true }
 telemetry = { workspace = true }
@@ -70,3 +67,6 @@ settings = { workspace = true, features = ["test"] }
 util = { workspace = true, features = ["test"] }
 util_macros = { workspace = true }
 worktree = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

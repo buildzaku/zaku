@@ -1,20 +1,17 @@
 [package]
 name = "git_ui"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = []
 
 [lib]
 name = "git_ui"
 path = "src/git_ui.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = []
 
 [dependencies]
 actions = { workspace = true }
@@ -32,3 +29,6 @@ time_format = { workspace = true }
 ui = { workspace = true }
 util = { workspace = true }
 workspace = { workspace = true }
+
+[lints]
+workspace = true

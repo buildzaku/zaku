@@ -1,17 +1,14 @@
 [package]
 name = "sql"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "sql"
 path = "src/sql.rs"
-
-[lints]
-workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
@@ -30,3 +27,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 smol = { workspace = true }
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

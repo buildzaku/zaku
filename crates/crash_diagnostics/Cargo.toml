@@ -1,17 +1,14 @@
 [package]
 name = "crash_diagnostics"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "crash_diagnostics"
 path = "src/crash_diagnostics.rs"
-
-[lints]
-workspace = true
 
 [dependencies]
 async-process = { workspace = true }
@@ -33,3 +30,6 @@ mach2 = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+{
+  "printWidth": 120,
+  "trailingComma": "none",
+  "associations": [{ "files": ["**/*.svg"], "language": "html" }]
+}

@@ -1,20 +1,17 @@
 [package]
 name = "system_specs"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+default = []
 
 [lib]
 name = "system_specs"
 path = "src/system_specs.rs"
-
-[lints]
-workspace = true
-
-[features]
-default = []
 
 [dependencies]
 anyhow = { workspace = true }
@@ -26,3 +23,6 @@ sysinfo = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 log = { workspace = true }
 pciid-parser = { workspace = true }
+
+[lints]
+workspace = true

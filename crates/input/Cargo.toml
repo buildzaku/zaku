@@ -1,19 +1,19 @@
 [package]
 name = "input"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "input"
 path = "src/input.rs"
 
-[lints]
-workspace = true
-
 [dependencies]
 gpui = { workspace = true }
 theme = { workspace = true }
 ui = { workspace = true }
+
+[lints]
+workspace = true

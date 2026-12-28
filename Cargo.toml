@@ -70,10 +70,10 @@ members = [
 default-members = ["crates/zaku"]
 
 [workspace.package]
-license = "AGPL-3.0-or-later"
-repository = "https://github.com/buildzaku/zaku"
 edition = "2024"
 rust-version = "1.100.0"
+repository = "https://github.com/buildzaku/zaku"
+license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
@@ -332,26 +332,6 @@ variables_panel = { path = "crates/variables_panel" }
 workspace = { path = "crates/workspace" }
 worktree = { path = "crates/worktree" }
 
-[patch.crates-io]
-async-process = {
-  git = "https://github.com/zed-industries/async-process",
-  rev = "38a7dba2fd347920788adf3d7b69e87b393af757"
-}
-
-[profile.release]
-debug = "limited"
-lto = "thin"
-codegen-units = 1
-
-[workspace.lints.rust]
-# Visibility.
-unreachable_pub = "warn"
-
-[workspace.lints.rustdoc]
-# Docs.
-bare_urls = "warn"
-broken_intra_doc_links = "warn"
-
 [workspace.lints.clippy]
 # Suppressions.
 allow_attributes = "warn"
@@ -545,3 +525,23 @@ mismatching_type_param_order = "warn"
 no_effect_underscore_binding = "warn"
 used_underscore_binding = "warn"
 used_underscore_items = "warn"
+
+[workspace.lints.rust]
+# Visibility.
+unreachable_pub = "warn"
+
+[workspace.lints.rustdoc]
+# Docs.
+bare_urls = "warn"
+broken_intra_doc_links = "warn"
+
+[profile.release]
+debug = "limited"
+lto = "thin"
+codegen-units = 1
+
+[patch.crates-io]
+async-process = {
+  git = "https://github.com/zed-industries/async-process",
+  rev = "38a7dba2fd347920788adf3d7b69e87b393af757"
+}

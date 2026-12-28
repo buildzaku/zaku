@@ -1,20 +1,17 @@
 [package]
 name = "settings"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = ["fs/test", "gpui/test-support"]
 
 [lib]
 name = "settings"
 path = "src/settings.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = ["fs/test", "gpui/test-support"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -24,8 +21,8 @@ gpui = { workspace = true }
 indexmap = { workspace = true }
 inventory = { workspace = true }
 jsonc-parser = { workspace = true }
-logger = { workspace = true }
 log = { workspace = true }
+logger = { workspace = true }
 migrator = { workspace = true }
 path = { workspace = true }
 rust-embed = { workspace = true }
@@ -42,3 +39,6 @@ gpui = { workspace = true, features = ["test-support"] }
 indoc = { workspace = true }
 pretty_assertions = { workspace = true }
 util_macros = { workspace = true }
+
+[lints]
+workspace = true
