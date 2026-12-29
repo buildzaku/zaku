@@ -1,11 +1,11 @@
 [package]
 name = "zaku"
-description = "Fast, open-source API client with fangs."
 version = "27.1.0-dev"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+description = "Fast, open-source API client with fangs."
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.bundle]
@@ -14,12 +14,13 @@ identifier = "dev.zaku.Zaku"
 icon = ["resources/app-icon.png", "resources/app-icon@2x.png"]
 osx_minimum_system_version = "14.0"
 
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc"]
+
 [lib]
 name = "zaku"
 path = "src/zaku.rs"
-
-[lints]
-workspace = true
 
 [[test]]
 name = "keymap_tests"
@@ -28,10 +29,6 @@ path = "tests/integration/keymap_tests.rs"
 [[test]]
 name = "workspace_tests"
 path = "tests/integration/workspace_tests.rs"
-
-[features]
-default = ["mimalloc"]
-mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 actions = { workspace = true }
@@ -85,16 +82,6 @@ uuid = { workspace = true }
 variables_panel = { workspace = true }
 workspace = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { workspace = true }
-gpui_platform = { workspace = true, features = ["wayland", "x11"] }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { workspace = true }
-
-[target.'cfg(target_os = "windows")'.build-dependencies]
-resources = { workspace = true }
-
 [dev-dependencies]
 client = { workspace = true, features = ["test"] }
 environment_selector = { workspace = true, features = ["test"] }
@@ -113,3 +100,16 @@ response_panel = { workspace = true, features = ["test"] }
 util_macros = { workspace = true }
 workspace = { workspace = true, features = ["test"] }
 worktree = { workspace = true, features = ["test"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { workspace = true }
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+resources = { workspace = true }
+
+[lints]
+workspace = true

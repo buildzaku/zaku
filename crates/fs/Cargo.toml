@@ -1,24 +1,21 @@
 [package]
 name = "fs"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = []
 
 [lib]
 name = "fs"
 path = "src/fs.rs"
 
-[lints]
-workspace = true
-
 [[test]]
 name = "fs_tests"
 path = "tests/integration/fs_tests.rs"
-
-[features]
-test = []
 
 [dependencies]
 anyhow = { workspace = true }
@@ -38,9 +35,12 @@ smol = { workspace = true }
 tempfile = { workspace = true }
 util = { workspace = true }
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 dunce = { workspace = true }
 windows = { workspace = true }
 
-[dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
+[lints]
+workspace = true

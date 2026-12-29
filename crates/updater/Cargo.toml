@@ -1,17 +1,14 @@
 [package]
 name = "updater"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "updater"
 path = "src/updater.rs"
-
-[lints]
-workspace = true
 
 [dependencies]
 actions = { workspace = true }
@@ -30,8 +27,8 @@ serde_json = { workspace = true }
 settings = { workspace = true }
 sha2 = { workspace = true }
 smol = { workspace = true }
-tempfile = { workspace = true }
 telemetry = { workspace = true }
+tempfile = { workspace = true }
 ui = { workspace = true }
 util = { workspace = true }
 which = { workspace = true }
@@ -47,3 +44,6 @@ parking_lot = { workspace = true }
 project = { workspace = true, features = ["test"] }
 theme = { workspace = true }
 workspace = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

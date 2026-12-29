@@ -1,20 +1,17 @@
 [package]
 name = "http_client"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = []
 
 [lib]
 name = "http_client"
 path = "src/http_client.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = []
 
 [dependencies]
 anyhow = { workspace = true }
@@ -25,3 +22,6 @@ http = { workspace = true }
 http-body = { workspace = true }
 log = { workspace = true }
 url = { workspace = true }
+
+[lints]
+workspace = true

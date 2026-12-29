@@ -1,24 +1,21 @@
 [package]
 name = "worktree"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = ["gpui/test-support"]
 
 [lib]
 name = "worktree"
 path = "src/worktree.rs"
 
-[lints]
-workspace = true
-
 [[test]]
 name = "worktree_tests"
 path = "tests/integration/worktree_tests.rs"
-
-[features]
-test = ["gpui/test-support"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -58,3 +55,6 @@ pretty_assertions = { workspace = true }
 serde_json = { workspace = true }
 util_macros = { workspace = true }
 worktree = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

@@ -1,20 +1,17 @@
 [package]
 name = "session"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = ["db/test"]
 
 [lib]
 name = "session"
 path = "src/session.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = ["db/test"]
 
 [dependencies]
 db = { workspace = true }
@@ -22,3 +19,6 @@ gpui = { workspace = true }
 serde_json = { workspace = true }
 util = { workspace = true }
 uuid = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,18 +1,18 @@
 [package]
 name = "svg"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "svg"
 path = "src/svg.rs"
 
-[lints]
-workspace = true
-
 [dependencies]
 serde = { workspace = true }
 strum = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,25 +1,22 @@
 [package]
 name = "editor"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = ["dep:pretty_assertions", "db/test", "gpui/test-support"]
 
 [lib]
 name = "editor"
 path = "src/editor.rs"
 
-[lints]
-workspace = true
-
 [[test]]
 name = "editor_tests"
 path = "tests/integration/editor_tests.rs"
 required-features = ["test"]
-
-[features]
-test = ["db/test", "dep:pretty_assertions", "gpui/test-support"]
 
 [dependencies]
 actions = { workspace = true }
@@ -64,3 +61,6 @@ text = { workspace = true, features = ["test-support"] }
 util = { workspace = true, features = ["test"] }
 util_macros = { workspace = true }
 workspace = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

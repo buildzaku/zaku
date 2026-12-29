@@ -1,20 +1,17 @@
 [package]
 name = "cookies_editor"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = ["db/test"]
 
 [lib]
 name = "cookies_editor"
 path = "src/cookies_editor.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = ["db/test"]
 
 [dependencies]
 actions = { workspace = true }
@@ -42,3 +39,6 @@ settings = { workspace = true, features = ["test"] }
 theme = { workspace = true }
 util_macros = { workspace = true }
 workspace = { workspace = true, features = ["test"] }
+
+[lints]
+workspace = true

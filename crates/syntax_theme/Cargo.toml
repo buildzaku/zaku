@@ -1,24 +1,24 @@
 [package]
 name = "syntax_theme"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
-
-[lib]
-name = "syntax_theme"
-path = "src/syntax_theme.rs"
-
-[lints]
-workspace = true
 
 [features]
 default = []
 test = ["gpui/test-support"]
+
+[lib]
+name = "syntax_theme"
+path = "src/syntax_theme.rs"
 
 [dependencies]
 gpui = { workspace = true }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

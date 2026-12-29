@@ -1,17 +1,14 @@
 [package]
 name = "platform_title_bar"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]
 name = "platform_title_bar"
 path = "src/platform_title_bar.rs"
-
-[lints]
-workspace = true
 
 [dependencies]
 actions = { workspace = true }
@@ -22,3 +19,6 @@ ui = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true }
+
+[lints]
+workspace = true

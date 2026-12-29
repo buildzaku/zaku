@@ -1,20 +1,17 @@
 [package]
 name = "language"
-license.workspace = true
-repository.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
 publish.workspace = true
+
+[features]
+test = ["gpui/test-support", "toml", "tree-sitter-html", "tree-sitter-json", "tree-sitter-xml"]
 
 [lib]
 name = "language"
 path = "src/language.rs"
-
-[lints]
-workspace = true
-
-[features]
-test = ["gpui/test-support", "toml", "tree-sitter-html", "tree-sitter-json", "tree-sitter-xml"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -45,3 +42,6 @@ toml = { workspace = true }
 tree-sitter-html = { workspace = true }
 tree-sitter-json = { workspace = true }
 tree-sitter-xml = { workspace = true }
+
+[lints]
+workspace = true
